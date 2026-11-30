@@ -60,7 +60,7 @@ function estado(clientes: Cliente[], extras: Partial<ClientesContextValue> = {})
     clientes, ativos: clientes, arquivados: [], carregando: false, erro: null, pendentes: 0,
     doCache: false, estadoSync: 'sincronizado', confianca: 'confiavel', falhas: [],
     descartarFalha: vi.fn(), criarCliente: vi.fn(), editarCliente: vi.fn(() => true),
-    alternarArquivo: vi.fn(), marcarNaRota: vi.fn(), reordenarRota: vi.fn(),
+    alternarArquivo: vi.fn(), marcarNaRota: vi.fn(), definirOrdensNaRota: vi.fn(),
     definirProximaCobranca: vi.fn(), removerProximaCobranca: vi.fn(), ...extras,
   }
 }
@@ -120,12 +120,20 @@ afterEach(() => {
 })
 
 describe('RotasPage — rota de hoje', () => {
-  it('ordena pela chave do dia, com o separador antes das visitas de dias anteriores', () => {
+  it('sem ninguém numerado, cada bloco vai pelo número do cliente, e ordemPorDia não vale mais', () => {
     montar()
 
     expect(screen.getByRole('heading', { name: 'Rota de hoje · 15/10/2026' })).toBeTruthy()
-    // Eva visitou na data agendada (fora da rota); Fabi está arquivada.
-    expect(ordem()).toEqual(['Bia', 'Ana', 'Caio', '— atrasados —', 'Davi'])
+    // Eva visitou na data agendada (fora da rota); Fabi está arquivada. Bia tem ordemPorDia 500.
+    expect(ordem()).toEqual(['Ana', 'Bia', 'Caio', '— atrasados —', 'Davi'])
+  })
+
+  it('em cada bloco, primeiro os sem número e depois os numerados; número baixo não tira ninguém do bloco', () => {
+    const KAI = cliente('kai', 30, 'Kai Rocha', { diasDeVisita: [11] })
+    simulado.clientes = estado([{ ...ANA, ordemNaRota: 50 }, { ...BIA, ordemNaRota: 7 }, CAIO, { ...DAVI, ordemNaRota: 1 }, KAI])
+    montar()
+
+    expect(ordem()).toEqual(['Caio', 'Bia', 'Ana', '— atrasados —', 'Kai', 'Davi'])
   })
 
   it('os KPIs contam a rota de hoje, e "atrasado" é visita, não parcela', () => {
@@ -172,7 +180,7 @@ describe('RotasPage — rota de hoje', () => {
     simulado.clientes = estado([...TODOS, novo])
     rerender(<MemoryRouter><RotasPage /></MemoryRouter>)
 
-    expect(ordem()).toEqual(['Bia', 'Ana', 'Caio', 'Hugo', '— atrasados —', 'Davi'])
+    expect(ordem()).toEqual(['Ana', 'Bia', 'Caio', 'Hugo', '— atrasados —', 'Davi'])
     expect(dnd().accessibility?.announcements?.onDragStart({ active: { id: 'hugo' } as never })).toBe(
       'Pegou Hugo Dias. Posição 4 de 5.',
     )
@@ -189,7 +197,7 @@ describe('RotasPage — rota de hoje', () => {
     simulado.clientes = estado([ANA, BIA])
     montar()
 
-    expect(ordem()).toEqual(['Bia', 'Ana'])
+    expect(ordem()).toEqual(['Ana', 'Bia'])
   })
 
   it('carregando, ou dia sem ninguém, dizem isso em vez de mostrar uma lista vazia', () => {
@@ -226,14 +234,16 @@ describe('RotasPage — calendário', () => {
     expect(screen.getByRole('button', { name: '21 de outubro, nenhum cliente' })).toBeTruthy()
   })
 
-  it('outra data vira planejamento: sem marcas nem KPIs, com o aviso de que a ordem vale todo mês', () => {
+  it('outra data vira planejamento: sem marcas nem KPIs, com o aviso de que o número vale todo dia', () => {
     montar()
 
     escolherDia(/^20 de outubro/)
 
     expect(screen.getByRole('heading', { name: 'Rota de 20/10/2026' })).toBeTruthy()
     expect(ordem()).toEqual(['Ana', 'Gil'])
-    expect(screen.getByText(/A ordem vale para este dia em todos os meses/)).toBeTruthy()
+    expect(screen.getByText(
+      'Aqui você ajusta a ordem de visita. O número de cada cliente vale para todos os dias da rota. As marcas de visita ficam na rota de hoje.',
+    )).toBeTruthy()
     expect(screen.queryByText('Na rota')).toBeNull()
     expect(within(item('Ana')).queryByRole('button', { name: 'Visitado' })).toBeNull()
     expect(within(item('Gil')).getByText('Pendente')).toBeTruthy()
@@ -330,7 +340,7 @@ describe('RotasPage — próxima cobrança (E7)', () => {
 
     // A lista de cobranças fica fora do arraste: soltar o João não grava nada.
     soltar('joao', 'ana')
-    expect(simulado.clientes.reordenarRota).not.toHaveBeenCalled()
+    expect(simulado.clientes.definirOrdensNaRota).not.toHaveBeenCalled()
   })
 
   it('data só com cobrança mostra a lista, não "Nenhum cliente neste dia"', () => {
@@ -350,36 +360,101 @@ describe('RotasPage — próxima cobrança (E7)', () => {
 })
 
 describe('RotasPage — soltar um arraste', () => {
-  it('cliente do dia solto no bloco de atrasados para logo acima dele, numa escrita só', () => {
+  const HUGO = cliente('hugo', 19, 'Hugo Dias', { diasDeVisita: [15] })
+  const KAI = cliente('kai', 30, 'Kai Rocha', { diasDeVisita: [11] })
+  const NAO_CABE = 'Não cabe mais número nesta posição. Libere números em outros clientes.'
+
+  it('cliente solto entre dois numerados ganha o número entre eles, numa escrita só', () => {
+    simulado.clientes = estado([
+      { ...ANA, ordemNaRota: 10 }, BIA, { ...CAIO, ordemNaRota: 20 }, { ...HUGO, ordemNaRota: 30 }, DAVI,
+    ])
+    montar()
+    expect(ordem()).toEqual(['Bia', 'Ana', 'Caio', 'Hugo', '— atrasados —', 'Davi'])
+
+    soltar('hugo', 'caio')
+
+    expect(simulado.clientes.definirOrdensNaRota).toHaveBeenCalledExactlyOnceWith([{ clienteId: 'hugo', ordemNaRota: 11 }])
+  })
+
+  it('sem buraco entre os vizinhos, empurra os seguintes, também os de outro dia, numa chamada só', () => {
+    simulado.clientes = estado([
+      { ...ANA, ordemNaRota: 25 }, BIA, { ...CAIO, ordemNaRota: 26 }, { ...HUGO, ordemNaRota: 40 },
+      { ...GIL, ordemNaRota: 27 }, DAVI,
+    ])
     montar()
 
-    soltar('ana', 'davi')
+    soltar('hugo', 'caio')
 
-    // Média entre Caio (1.000.014) e o teto BASE_ATRASADO: nunca entra na faixa dos atrasados.
-    expect(simulado.clientes.reordenarRota).toHaveBeenCalledWith([
-      { clienteId: 'ana', tipo: 'dia', dia: 15, valor: 500_500_007 },
+    expect(simulado.clientes.definirOrdensNaRota).toHaveBeenCalledExactlyOnceWith([
+      { clienteId: 'hugo', ordemNaRota: 26 }, { clienteId: 'caio', ordemNaRota: 27 }, { clienteId: 'gil', ordemNaRota: 28 },
     ])
   })
 
-  it('atrasado solto no topo grava a ordem de hoje, que expira, e não a do dia', () => {
+  it('no dia do deploy ninguém tem número: levar alguém para o fim do bloco dá a ele o número 1', () => {
     montar()
 
+    soltar('ana', 'caio')
+
+    expect(simulado.clientes.definirOrdensNaRota).toHaveBeenCalledExactlyOnceWith([{ clienteId: 'ana', ordemNaRota: 1 }])
+  })
+
+  it('sem número solto no meio dos sem número não grava nada', () => {
+    montar()
+
+    soltar('ana', 'bia')
+    soltar('caio', 'ana')
+
+    expect(simulado.clientes.definirOrdensNaRota).not.toHaveBeenCalled()
+  })
+
+  it('atrasado ganha número dentro do bloco dos atrasados', () => {
+    simulado.clientes = estado([ANA, { ...DAVI, ordemNaRota: 5 }, KAI])
+    montar()
+    expect(ordem()).toEqual(['Ana', '— atrasados —', 'Kai', 'Davi'])
+
+    soltar('kai', 'davi')
+
+    expect(simulado.clientes.definirOrdensNaRota).toHaveBeenCalledExactlyOnceWith([{ clienteId: 'kai', ordemNaRota: 6 }])
+  })
+
+  it('soltar no outro bloco não grava nada, nos dois sentidos', () => {
+    simulado.clientes = estado([{ ...ANA, ordemNaRota: 10 }, BIA, { ...DAVI, ordemNaRota: 5 }, KAI])
+    montar()
+    expect(ordem()).toEqual(['Bia', 'Ana', '— atrasados —', 'Kai', 'Davi'])
+
+    soltar('ana', 'kai')
+    soltar('kai', 'ana')
     soltar('davi', 'bia')
 
-    expect(simulado.clientes.reordenarRota).toHaveBeenCalledWith([
-      { clienteId: 'davi', tipo: 'hoje', data: HOJE, valor: -500 },
-    ])
+    expect(simulado.clientes.definirOrdensNaRota).not.toHaveBeenCalled()
   })
 
-  it('no planejamento, grava a ordem do dia do mês da data escolhida', () => {
+  it('no planejamento, a lista da data é um bloco só e grava o número', () => {
+    simulado.clientes = estado([{ ...ANA, ordemNaRota: 10 }, GIL])
     montar()
     escolherDia(/^20 de outubro/)
+    expect(ordem()).toEqual(['Gil', 'Ana'])
 
     soltar('gil', 'ana')
 
-    expect(simulado.clientes.reordenarRota).toHaveBeenCalledWith([
-      { clienteId: 'gil', tipo: 'dia', dia: 20, valor: 999_012 },
-    ])
+    expect(simulado.clientes.definirOrdensNaRota).toHaveBeenCalledExactlyOnceWith([{ clienteId: 'gil', ordemNaRota: 11 }])
+  })
+
+  it('quando não cabe mais número, avisa e não grava; o arraste seguinte tira o aviso', () => {
+    simulado.clientes = estado([{ ...ANA, ordemNaRota: 9999 }, BIA, CAIO])
+    montar()
+    expect(ordem()).toEqual(['Bia', 'Caio', 'Ana'])
+    expect(screen.queryByText(NAO_CABE)).toBeNull()
+
+    soltar('caio', 'ana')
+
+    expect(screen.getByText(NAO_CABE)).toBeTruthy()
+    expect(simulado.clientes.definirOrdensNaRota).not.toHaveBeenCalled()
+
+    soltar('ana', 'bia')
+
+    expect(screen.queryByText(NAO_CABE)).toBeNull()
+    expect(simulado.clientes.definirOrdensNaRota).not.toHaveBeenCalled()
   })
 
   it('solto fora da lista, no mesmo lugar ou sobre quem não está na rota, não grava nada', () => {
@@ -390,16 +465,16 @@ describe('RotasPage — soltar um arraste', () => {
     soltar('ana', 'gil')
     soltar('quem', 'ana')
 
-    expect(simulado.clientes.reordenarRota).not.toHaveBeenCalled()
+    expect(simulado.clientes.definirOrdensNaRota).not.toHaveBeenCalled()
   })
 
-  it('arrasta com mouse a 8 px e toque segurando 200 ms; nada de PointerSensor', () => {
+  it('mouse e toque só arrastam depois de 0,3 s segurando, com 8 px de folga; nada de PointerSensor', () => {
     montar()
     const sensores = (dnd().sensors ?? []).map((s) => [s.sensor, s.options])
 
     expect(sensores).toEqual([
-      [MouseSensor, { activationConstraint: { distance: 8 } }],
-      [TouchSensor, { activationConstraint: { delay: 200, tolerance: 8 } }],
+      [MouseSensor, { activationConstraint: { delay: 300, tolerance: 8 } }],
+      [TouchSensor, { activationConstraint: { delay: 300, tolerance: 8 } }],
       [KeyboardSensor, expect.objectContaining({ coordinateGetter: expect.any(Function) })],
     ])
     expect(dnd().modifiers).toEqual([restrictToVerticalAxis, restrictToParentElement])
@@ -412,7 +487,7 @@ describe('RotasPage — soltar um arraste', () => {
     const ana = { id: 'ana' } as never
     const davi = { id: 'davi' } as never
 
-    expect(anuncios.onDragStart({ active: ana })).toBe('Pegou Ana Lima. Posição 2 de 4.')
+    expect(anuncios.onDragStart({ active: ana })).toBe('Pegou Ana Lima. Posição 1 de 4.')
     expect(anuncios.onDragOver({ active: ana, over: davi } as never)).toBe('Ana Lima está na posição 4 de 4.')
     expect(anuncios.onDragOver({ active: ana, over: null } as never)).toBeUndefined()
     expect(anuncios.onDragEnd({ active: ana, over: davi } as never)).toBe('Ana Lima foi solto na posição 4 de 4.')

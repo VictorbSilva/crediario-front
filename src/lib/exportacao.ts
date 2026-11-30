@@ -22,6 +22,7 @@ export type ClienteExportavel = {
   rotaDesde?: string
   ordemPorDia?: Record<string, number>
   ordemDoDia?: { data: string; valor: number }
+  ordemNaRota?: number
   ultimaMarca?: 'visitado' | 'ausente'
   ultimaMarcaEm?: string
   ultimoVisitado?: string
@@ -58,6 +59,7 @@ const COLUNAS = [
   'bairro',
   'cidade',
   'referencia',
+  'ordemNaRota',
   'observacao',
   'arquivado',
   'cadastradoEm',
@@ -79,6 +81,8 @@ function celula(cliente: ClienteExportavel, coluna: (typeof COLUNAS)[number]): s
   switch (coluna) {
     case 'numero':
       return String(cliente.numero)
+    case 'ordemNaRota':
+      return cliente.ordemNaRota === undefined ? '' : String(cliente.ordemNaRota)
     case 'arquivado':
       return cliente.arquivado === true ? 'sim' : 'não'
     case 'criadoEm':
@@ -152,6 +156,7 @@ export function paraJSON(
       rotaDesde: cliente.rotaDesde,
       ordemPorDia: cliente.ordemPorDia,
       ordemDoDia: cliente.ordemDoDia,
+      ordemNaRota: cliente.ordemNaRota,
       ultimaMarca: cliente.ultimaMarca,
       ultimaMarcaEm: cliente.ultimaMarcaEm,
       ultimoVisitado: cliente.ultimoVisitado,

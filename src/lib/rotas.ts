@@ -1,4 +1,4 @@
-import { diasNoMes, diferencaEmDias, ehDataCivil } from './data'
+import { diasNoMes } from './data'
 
 export type MarcaDeVisita = 'visitado' | 'ausente'
 
@@ -8,8 +8,6 @@ export type ClienteNaRota = {
   arquivado?: boolean
   diasDeVisita?: number[]
   rotaDesde?: string
-  ordemPorDia?: Record<string, number>
-  ordemDoDia?: { data: string; valor: number }
   ultimaMarca?: MarcaDeVisita
   ultimaMarcaEm?: string
   ultimoVisitado?: string
@@ -17,11 +15,6 @@ export type ClienteNaRota = {
   proximaCobranca?: string
   ordemNaRota?: number
 }
-
-export const PASSO = 1000
-export const BASE_SEM_ORDEM = 1_000_000
-export const BASE_ATRASADO = 1_000_000_000
-export const ESPACO_POR_DIA = 100_000
 
 export function dataDaVisita(ano: number, mes: number, dia: number): string {
   const limitado = Math.min(dia, diasNoMes(ano, mes - 1))
@@ -52,7 +45,7 @@ export function agendaRecente(cliente: ClienteNaRota, hoje: string): { data: str
     }
   }
   // A próxima cobrança é marcada à mão, então `rotaDesde` não a corta. No empate com um
-  // dia de visita, vale o dia, que tem ordem em `ordemPorDia`.
+  // dia de visita, vale o dia.
   const cobranca = cliente.proximaCobranca
   if (cobranca && cobranca <= hoje && (!recente || cobranca > recente.data)) return { data: cobranca, dia: null }
   return recente
@@ -87,68 +80,6 @@ export function estadoNaRota(cliente: ClienteNaRota, hoje: string): EstadoNaRota
   return { ...estado, situacao: 'pendente' }
 }
 
-export type ItemDaRota<C extends ClienteNaRota> = { cliente: C; estado: EstadoNaRota; chave: number }
-
-function compararChaves<C extends ClienteNaRota>(a: { cliente: C; chave: number }, b: { cliente: C; chave: number }): number {
-  return a.chave - b.chave || a.cliente.numero - b.cliente.numero
-}
-
-function chaveDoDia(cliente: ClienteNaRota, dia: number): number {
-  const valor = cliente.ordemPorDia?.[String(dia)]
-  return typeof valor === 'number' && Number.isFinite(valor) ? valor : BASE_SEM_ORDEM + cliente.numero
-}
-
-function chaveDeHoje(cliente: ClienteNaRota, estado: EstadoNaRota, hoje: string): number {
-  if (!estado.atrasado && estado.diaAgendado !== null) return chaveDoDia(cliente, estado.diaAgendado)
-  const ordem = cliente.ordemDoDia
-  // Cobrança de hoje: sem dia do mês, não há `ordemPorDia`; sem ordem de hoje, vale o número.
-  // Uma ordem de hoje gravada quando ele ainda era atrasado o deixaria dentro do bloco.
-  if (ordem?.data === hoje && Number.isFinite(ordem.valor) && (estado.atrasado || ordem.valor < BASE_ATRASADO)) {
-    return ordem.valor
-  }
-  if (!estado.atrasado) return BASE_SEM_ORDEM + cliente.numero
-  return BASE_ATRASADO + diferencaEmDias('2000-01-01', estado.agendadoPara!) * ESPACO_POR_DIA + cliente.numero
-}
-
-export function rotaDeHoje<C extends ClienteNaRota>(clientes: readonly C[], hoje: string): ItemDaRota<C>[] {
-  const itens: ItemDaRota<C>[] = []
-  for (const cliente of clientes) {
-    const estado = estadoNaRota(cliente, hoje)
-    if (estado.situacao !== 'fora') itens.push({ cliente, estado, chave: chaveDeHoje(cliente, estado, hoje) })
-  }
-  return itens.sort(compararChaves)
-}
-
-export function inicioDoBlocoDeAtrasados(itens: readonly { chave: number }[]): number {
-  return itens.findIndex((item) => item.chave >= BASE_ATRASADO)
-}
-
-export type ItemDoDia<C extends ClienteNaRota> = { cliente: C; chave: number }
-
-export function rotaDoDia<C extends ClienteNaRota>(clientes: readonly C[], dia: number): ItemDoDia<C>[] {
-  return clientes.filter((cliente) => !cliente.arquivado && cliente.diasDeVisita?.includes(dia))
-    .map((cliente) => ({ cliente, chave: chaveDoDia(cliente, dia) }))
-    .sort(compararChaves)
-}
-
-export type ItemDaData<C extends ClienteNaRota> = { cliente: C; dia: number; chave: number }
-
-export function rotaDaData<C extends ClienteNaRota>(clientes: readonly C[], data: string): ItemDaData<C>[] {
-  const itens: ItemDaData<C>[] = []
-  for (const cliente of clientes) {
-    if (cliente.arquivado) continue
-    const dia = diaNaData(cliente, data)
-    if (dia !== null) itens.push({ cliente, dia, chave: chaveDoDia(cliente, dia) })
-  }
-  return itens.sort(compararChaves)
-}
-
-export function cobrancasDaData<C extends ClienteNaRota>(clientes: readonly C[], data: string): C[] {
-  return clientes
-    .filter((cliente) => !cliente.arquivado && cliente.proximaCobranca === data && diaNaData(cliente, data) === null)
-    .sort((a, b) => a.numero - b.numero)
-}
-
 export function contagemPorData(clientes: readonly ClienteNaRota[], ano: number, mes: number): Map<string, number> {
   const contagem = new Map<string, number>()
   const doMes = dataDaVisita(ano, mes, 1).slice(0, 7)
@@ -178,97 +109,8 @@ export function mesSeguinte(ano: number, mes: number): { ano: number; mes: numbe
   return mes === 12 ? { ano: ano + 1, mes: 1 } : { ano, mes: mes + 1 }
 }
 
-export function chaveEntre(anterior: number | null, proxima: number | null): number | null {
-  if (anterior === null) return proxima === null ? PASSO : proxima - PASSO
-  if (proxima === null) return anterior + PASSO
-  const media = (anterior + proxima) / 2
-  return media > anterior && media < proxima ? media : null
-}
-
-export type Reordenacao =
-  | { clienteId: string; tipo: 'dia'; dia: number; valor: number }
-  | { clienteId: string; tipo: 'hoje'; data: string; valor: number }
-
 function indiceDeArrasteValido(indice: number, tamanho: number): boolean {
   return Number.isInteger(indice) && indice >= 0 && indice < tamanho
-}
-
-// O cliente do dia grava em `ordemPorDia`, que vale nos meses seguintes: a chave nova nunca
-// pode cair na faixa dos atrasados, nem pela média com o primeiro do bloco nem pelo PASSO
-// somado no fim da lista — na rota de hoje e no calendário.
-function chaveDoDiaEntre(anterior: number | null, proxima: number | null): number | null {
-  const chave = chaveEntre(anterior, proxima === null ? null : Math.min(proxima, BASE_ATRASADO))
-  return chave !== null && chave >= BASE_ATRASADO ? chaveEntre(anterior, BASE_ATRASADO) : chave
-}
-
-function reordenar<T extends { chave: number }>(
-  itens: readonly T[], de: number, para: number,
-  alteracao: (item: T, valor: number) => Reordenacao,
-): Reordenacao[] {
-  if (!indiceDeArrasteValido(de, itens.length) || !indiceDeArrasteValido(para, itens.length)) return []
-  if (de === para) return []
-  const nova = [...itens]
-  const [movido] = nova.splice(de, 1)
-  nova.splice(para, 0, movido)
-  const chave = chaveDoDiaEntre(nova[para - 1]?.chave ?? null, nova[para + 1]?.chave ?? null)
-  if (chave !== null) return [alteracao(movido, chave)]
-  return nova.map((item, i) => alteracao(item, PASSO * (i + 1)))
-}
-
-export function arrasteNaRotaDeHoje(
-  itens: readonly ItemDaRota<ClienteNaRota>[], de: number, para: number, hoje: string,
-  todos: readonly ClienteNaRota[],
-): Reordenacao[] {
-  if (!indiceDeArrasteValido(de, itens.length) || !indiceDeArrasteValido(para, itens.length)) return []
-  if (de === para) return []
-  const nova = [...itens]
-  const [movido] = nova.splice(de, 1)
-  const doDia = !movido.estado.atrasado
-  const inicioDoBloco = doDia ? inicioDoBlocoDeAtrasados(nova) : -1
-  if (inicioDoBloco !== -1 && para >= inicioDoBloco) para = inicioDoBloco
-  if (para === de) return []
-  nova.splice(para, 0, movido)
-  const anterior = nova[para - 1]?.chave ?? null
-  const proxima = nova[para + 1]?.chave ?? null
-  const chave = doDia ? chaveDoDiaEntre(anterior, proxima) : chaveEntre(anterior, proxima)
-  // Atrasado e cliente de cobrança (sem dia do mês) gravam a ordem de hoje.
-  const alteracao = (item: ItemDaRota<ClienteNaRota>, valor: number): Reordenacao => {
-    const dia = item.estado.diaAgendado
-    if (item.estado.atrasado || dia === null) return { clienteId: item.cliente.id, tipo: 'hoje', data: hoje, valor }
-    return { clienteId: item.cliente.id, tipo: 'dia', dia, valor }
-  }
-  if (chave !== null) return [alteracao(movido, chave)]
-  const alteracoes = nova.map((item, i) => alteracao(item, PASSO * (i + 1)))
-  const dias = new Set(nova.flatMap((item) =>
-    !item.estado.atrasado && item.estado.diaAgendado !== null ? [item.estado.diaAgendado] : []))
-  for (const dia of dias) {
-    const reordenadosNesteDia = new Set(alteracoes.filter((a) => a.tipo === 'dia' && a.dia === dia).map((a) => a.clienteId))
-    const restantesDoDia = rotaDoDia(todos, dia).filter((item) => !reordenadosNesteDia.has(item.cliente.id))
-    restantesDoDia.forEach((item, j) => alteracoes.push({
-      clienteId: item.cliente.id, tipo: 'dia', dia, valor: PASSO * (nova.length + j + 1),
-    }))
-  }
-  return alteracoes
-}
-
-export function arrasteNaRotaDaData(
-  itens: readonly ItemDaData<ClienteNaRota>[], de: number, para: number, data: string,
-  todos: readonly ClienteNaRota[],
-): Reordenacao[] {
-  if (!ehDataCivil(data)) return []
-  const alteracoes = reordenar(itens, de, para, (item, valor) => ({ clienteId: item.cliente.id, tipo: 'dia', dia: item.dia, valor }))
-  if (alteracoes.length <= 1) return alteracoes
-  const [ano, mes] = data.split('-').map(Number)
-  const dias = new Set(todos.flatMap((cliente) => (cliente.diasDeVisita ?? [])
-    .filter((dia) => dataDaVisita(ano, mes, dia) === data)))
-  for (const dia of dias) {
-    const reordenadosNesteDia = new Set(alteracoes.filter((a) => a.tipo === 'dia' && a.dia === dia).map((a) => a.clienteId))
-    const restantesDoDia = rotaDoDia(todos, dia).filter((item) => !reordenadosNesteDia.has(item.cliente.id))
-    restantesDoDia.forEach((item, j) => alteracoes.push({
-      clienteId: item.cliente.id, tipo: 'dia', dia, valor: PASSO * (itens.length + j + 1),
-    }))
-  }
-  return alteracoes
 }
 
 const MAIOR_ORDEM_NA_ROTA = 9999
@@ -359,10 +201,11 @@ export function numerosRepetidos(todos: readonly ClienteNaRota[]): Set<string> {
 export type NumeroNaRota = { clienteId: string; ordemNaRota: number }
 
 // `bloco` é o bloco visível do arraste, já na ordem de `compararPorOrdemNaRota`. `todos` entra
-// porque o número é único entre todos os não arquivados, não só entre os do bloco.
+// porque o número é único entre todos os não arquivados, não só entre os do bloco. Devolve `[]`
+// quando nada muda e `null` quando a conta passaria de 9999, para a tela avisar.
 export function numerosDoArraste(
   bloco: readonly ClienteNaRota[], de: number, para: number, todos: readonly ClienteNaRota[],
-): NumeroNaRota[] {
+): NumeroNaRota[] | null {
   if (!indiceDeArrasteValido(de, bloco.length) || !indiceDeArrasteValido(para, bloco.length)) return []
   if (de === para) return []
   const nova = [...bloco]
@@ -380,7 +223,7 @@ export function numerosDoArraste(
   const ocupados = idsPorOrdemNaRota(todos, movido.id)
   let livre = anterior + 1
   while (ocupados.has(livre)) livre++
-  if (livre > MAIOR_ORDEM_NA_ROTA) return []
+  if (livre > MAIOR_ORDEM_NA_ROTA) return null
   if (livre < proximo) return [{ clienteId: movido.id, ordemNaRota: livre }]
   // Sem inteiro livre entre os vizinhos: o arrastado fica com anterior + 1, e quem vem em
   // sequência sobe um número até o primeiro buraco, em todos os clientes. Todo número antes de

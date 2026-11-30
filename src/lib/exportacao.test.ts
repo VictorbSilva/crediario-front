@@ -49,9 +49,16 @@ describe('paraCSV', () => {
     const linhas = paraCSV([
       cliente({ cidade: 'Recife', referencia: 'Perto da padaria', observacao: 'De manhã' }), cliente(),
     ]).replace('﻿', '').split('\r\n')
-    expect(linhas[0].split(';').slice(7, 10)).toEqual(['cidade', 'referencia', 'observacao'])
-    expect(linhas[1].split(';').slice(7, 10)).toEqual(['Recife', 'Perto da padaria', 'De manhã'])
+    expect(linhas[0].split(';').slice(7, 11)).toEqual(['cidade', 'referencia', 'ordemNaRota', 'observacao'])
+    expect(linhas[1].split(';').slice(7, 11)).toEqual(['Recife', 'Perto da padaria', '', 'De manhã'])
     expect(linhas[2].split(';')[8]).toBe('')
+  })
+
+  it('leva a ordem na rota logo depois da referência, vazia em quem não tem número', () => {
+    const linhas = paraCSV([cliente({ ordemNaRota: 7 }), cliente(), cliente({ ordemNaRota: 9999 })])
+      .replace('﻿', '').split('\r\n')
+    expect(linhas[0].split(';')[9]).toBe('ordemNaRota')
+    expect(linhas.slice(1, 4).map((linha) => linha.split(';')[9])).toEqual(['7', '', '9999'])
   })
 
   it('escapa separador, aspas e quebras de linha também na referência', () => {
@@ -76,7 +83,7 @@ describe('paraCSV', () => {
     const linhas = paraCSV([cliente()]).replace('﻿', '').split('\r\n')
 
     expect(linhas[0]).toBe(
-      'numero;nome;telefone;cpf;endereco;rua;bairro;cidade;referencia;observacao;arquivado;cadastradoEm;criadoEm;atualizadoEm;atualizadoPor',
+      'numero;nome;telefone;cpf;endereco;rua;bairro;cidade;referencia;ordemNaRota;observacao;arquivado;cadastradoEm;criadoEm;atualizadoEm;atualizadoPor',
     )
     expect(linhas[1].startsWith('137;Maria Aparecida Santos;')).toBe(true)
   })
@@ -163,20 +170,22 @@ describe('paraJSON', () => {
     for (const campo of Object.keys(novos)) expect(conteudo.clientes[1]).not.toHaveProperty(campo)
   })
 
-  it('leva os oito campos de rota presentes no cliente', () => {
+  it('leva os nove campos de rota presentes no cliente, inclusive a ordem fixa', () => {
     const rota = {
       diasDeVisita: [5, 20],
       rotaDesde: '2026-09-21',
       ordemPorDia: { '5': 1024, '20': 2048 },
       ordemDoDia: { data: '2026-09-21', valor: 512 },
+      ordemNaRota: 12,
       ultimaMarca: 'visitado' as const,
       ultimaMarcaEm: '2026-09-21',
       ultimoVisitado: '2026-09-21',
       visitadoAnterior: '2026-09-05',
     }
-    const conteudo = JSON.parse(paraJSON([cliente(rota)], SEM_CARNE, AGORA))
+    const conteudo = JSON.parse(paraJSON([cliente(rota), cliente()], SEM_CARNE, AGORA))
 
     expect(conteudo.clientes[0]).toMatchObject(rota)
+    expect(conteudo.clientes[1]).not.toHaveProperty('ordemNaRota')
   })
 
   it('embrulha em envelope com versão, para poder evoluir depois', () => {
