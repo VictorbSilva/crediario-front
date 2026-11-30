@@ -172,6 +172,7 @@ service cloud.firestore {
             'cadastradoEm',
             'diasDeVisita', 'rotaDesde', 'ordemPorDia', 'ordemDoDia',
             'ultimaMarca', 'ultimaMarcaEm', 'ultimoVisitado', 'visitadoAnterior',
+            'ordemNaRota',
             'criadoEm', 'atualizadoEm', 'atualizadoPor'
           ]);
         }
@@ -250,7 +251,9 @@ service cloud.firestore {
             && (!('ultimaMarcaEm' in dados()) || ehDataCivil(dados().ultimaMarcaEm))
             && (!('ultimoVisitado' in dados()) || ehDataCivil(dados().ultimoVisitado))
             && (!('visitadoAnterior' in dados())
-                || (ehDataCivil(dados().visitadoAnterior) && 'ultimoVisitado' in dados()));
+                || (ehDataCivil(dados().visitadoAnterior) && 'ultimoVisitado' in dados()))
+            && (!('ordemNaRota' in dados())
+                || (dados().ordemNaRota is int && dados().ordemNaRota >= 1 && dados().ordemNaRota <= 9999));
         }
 
         function imutaveisPreservados() {

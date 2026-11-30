@@ -289,6 +289,46 @@ testes que gravam `referencia` — e existe para pegar quem um dia tornar o camp
 — referente a firestore.rules, `match /clients/{clientId}`, e tests/regras/clients.test.ts,
 `describe('clients — endereço e próxima cobrança')`
 
+### Ordem fixa na rota — acrescentada em 30/11/2026
+
+Decisão do Victor em 30/11/2026, a partir de uma ideia do dono: cada cliente ganha um número de
+ordem fixo na rota, e todo dia a rota aparece nessa ordem. Um campo entra em
+`camposConhecidos()` e `tiposValidos()`:
+
+- `ordemNaRota` — inteiro de 1 a 9999. `0`, `10000`, `-1`, `2.5`, `'7'` e `null` são recusados.
+
+**É opcional**, porque nenhum cliente tem número hoje, e campo obrigatório depois de haver dado é
+porta de mão única (ver `cadastradoEm`, acima). **E sai com `deleteField()`**, porque o dono pode
+tirar o número de um cliente. Tirar é apagar o campo, não gravar `0` nem `null`: os dois voltam
+`permission-denied`, e offline essa recusa chega horas depois. O código que gravar o campo
+precisa mandar `deleteField()` quando o dono apagar o número.
+
+**A unicidade entre clientes fica no app**, como a de `numero` (ver o item 1 de
+[Invariantes sem dono](#1-unicidade-de-numero---com-dono-desde-21092026)). A regra enxerga só o
+documento sendo escrito e não varre a coleção, e dois aparelhos offline gravariam a mesma ordem
+de qualquer jeito. Dois clientes com `ordemNaRota: 5` passam pela regra.
+
+**`ordemPorDia` e `ordemDoDia` continuam aceitos.** Aparelhos com o app anterior seguem gravando
+os dois, e tirá-los da lista fechada seria a porta de mão única de `rotaId`: `camposConhecidos()`
+vale no update, e todo cliente que tivesse o campo ficaria inatualizável.
+
+O teste `recusa ordemNaRota fracionário (2.5)` é o único que guarda o `is int`. Sem ele, `'7'` e
+`null` continuam negados, porque comparar string ou `null` com número dá erro, e erro em regra
+nega. É negar por acidente (ver o aviso de `pertenceAEmpresa()`, acima). Verificado por mutação
+à mão em 30/11/2026, junto com `>= 0` (pego por `recusa ordemNaRota 0`) e `<= 10000` (pego por
+`recusa ordemNaRota 10000`).
+
+Os testes `aceita remover ordemNaRota com deleteField` e `aceita editar o nome de cliente gravado
+sem ordemNaRota` passam mesmo com a regra antiga, porque o documento sem o campo já era válido.
+Eles existem para pegar quem um dia tornar o campo obrigatório.
+
+> **AVISO**
+> A regra é publicada à mão, e **antes** de qualquer código gravar o campo, pelo mesmo motivo
+> dos campos de rota.
+
+— referente a firestore.rules, `match /clients/{clientId}`, e tests/regras/clients.test.ts,
+`describe('clients — ordem na rota')`
+
 ## firestore.rules — sales, installments e payments
 
 Nascidas em 21/09/2026, com regra e teste no mesmo commit. Os helpers `dados()`,
