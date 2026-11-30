@@ -1306,3 +1306,438 @@ describe('próxima cobrança na rota (E7)', () => {
     ], 2026, 11)).toEqual(new Map([['2026-11-05', 1], ['2026-11-12', 1], ['2026-11-30', 1]]))
   })
 })
+
+function fixo(id: string, numero: number, ordemNaRota?: number, campos: Partial<ClienteNaRota> = {}): ClienteNaRota {
+  return cliente({ id, numero, ...(ordemNaRota === undefined ? {} : { ordemNaRota }), ...campos })
+}
+
+describe('compararPorOrdemNaRota', () => {
+  const ids = (clientes: readonly ClienteNaRota[]) => [...clientes].sort(rotas.compararPorOrdemNaRota).map((c) => c.id)
+
+  it('põe quem não tem número antes de quem tem, mesmo com numero maior', () => {
+    expect(rotas.compararPorOrdemNaRota(fixo('sem', 9), fixo('com', 1, 1))).toBeLessThan(0)
+    expect(rotas.compararPorOrdemNaRota(fixo('com', 1, 1), fixo('sem', 9))).toBeGreaterThan(0)
+  })
+
+  it('entre os sem número, ordena pelo numero do cliente', () => {
+    expect(rotas.compararPorOrdemNaRota(fixo('a', 2), fixo('b', 9))).toBeLessThan(0)
+    expect(rotas.compararPorOrdemNaRota(fixo('b', 9), fixo('a', 2))).toBeGreaterThan(0)
+  })
+
+  it('entre os numerados, a ordem na rota vale mais que o numero', () => {
+    expect(rotas.compararPorOrdemNaRota(fixo('a', 9, 3), fixo('b', 1, 7))).toBeLessThan(0)
+    expect(rotas.compararPorOrdemNaRota(fixo('b', 1, 7), fixo('a', 9, 3))).toBeGreaterThan(0)
+  })
+
+  it('no empate da ordem na rota, desempata pelo numero', () => {
+    expect(rotas.compararPorOrdemNaRota(fixo('a', 2, 5), fixo('b', 8, 5))).toBeLessThan(0)
+    expect(rotas.compararPorOrdemNaRota(fixo('b', 8, 5), fixo('a', 2, 5))).toBeGreaterThan(0)
+  })
+
+  it('devolve 0 para o mesmo cliente, com ou sem número', () => {
+    expect(rotas.compararPorOrdemNaRota(fixo('a', 2, 5), fixo('a', 2, 5))).toBe(0)
+    expect(rotas.compararPorOrdemNaRota(fixo('a', 2), fixo('a', 2))).toBe(0)
+  })
+
+  it('dá a mesma ordem com a entrada em qualquer ordem', () => {
+    const clientes = [
+      fixo('com-7', 1, 7), fixo('sem-9', 9), fixo('com-3-n8', 8, 3),
+      fixo('sem-2', 2), fixo('com-3-n4', 4, 3), fixo('com-1', 99, 1),
+    ]
+    const esperado = ['sem-2', 'sem-9', 'com-1', 'com-3-n4', 'com-3-n8', 'com-7']
+    expect(ids(clientes)).toEqual(esperado)
+    expect(ids([...clientes].reverse())).toEqual(esperado)
+  })
+})
+
+describe('rotaDeHojeFixa', () => {
+  const hoje = '2026-10-05'
+  const clientes = [
+    fixo('dia-sem-7', 7),
+    fixo('dia-sem-2', 2, undefined, { ordemPorDia: { '5': 1 } }),
+    fixo('dia-com-40', 1, 40),
+    fixo('dia-com-12', 9, 12),
+    fixo('cobranca-hoje', 5, 20, { diasDeVisita: undefined, proximaCobranca: hoje }),
+    fixo('visitado-hoje', 3, undefined, { ultimoVisitado: hoje }),
+    fixo('atrasado-com-1', 4, 1, { diasDeVisita: [3], ordemDoDia: { data: hoje, valor: 500 } }),
+    fixo('atrasado-sem-8', 8, undefined, { diasDeVisita: [2] }),
+    fixo('atrasado-sem-6', 6, undefined, { diasDeVisita: [4] }),
+    fixo('atrasado-com-30', 10, 30, { diasDeVisita: [1] }),
+    fixo('arquivado', 11, 2, { arquivado: true }),
+    fixo('ja-visitado', 12, undefined, { diasDeVisita: [3], ultimoVisitado: '2026-10-04' }),
+    fixo('sem-dias', 13, 3, { diasDeVisita: [] }),
+  ]
+  const esperado = [
+    'dia-sem-2', 'visitado-hoje', 'dia-sem-7', 'dia-com-12', 'cobranca-hoje', 'dia-com-40',
+    'atrasado-sem-6', 'atrasado-sem-8', 'atrasado-com-1', 'atrasado-com-30',
+  ]
+
+  it('separa os do dia e os atrasados, cada bloco sem número primeiro e depois pela ordem na rota', () => {
+    const antes = structuredClone(clientes)
+    const { itens, inicioDosAtrasados } = rotas.rotaDeHojeFixa(clientes, hoje)
+    expect(itens.map((item) => item.cliente.id)).toEqual(esperado)
+    expect(inicioDosAtrasados).toBe(6)
+    expect(clientes).toEqual(antes)
+  })
+
+  it('dá a mesma ordem com a entrada invertida', () => {
+    const { itens, inicioDosAtrasados } = rotas.rotaDeHojeFixa([...clientes].reverse(), hoje)
+    expect(itens.map((item) => item.cliente.id)).toEqual(esperado)
+    expect(inicioDosAtrasados).toBe(6)
+  })
+
+  it('traz os mesmos clientes e o mesmo estado de rotaDeHoje, com o cliente original', () => {
+    const { itens } = rotas.rotaDeHojeFixa(clientes, hoje)
+    expect(itens.map((item) => item.cliente.id).sort())
+      .toEqual(rotas.rotaDeHoje(clientes, hoje).map((item) => item.cliente.id).sort())
+    for (const item of itens) {
+      expect(item).toEqual({ cliente: item.cliente, estado: rotas.estadoNaRota(item.cliente, hoje) })
+      expect(clientes).toContain(item.cliente)
+    }
+  })
+
+  it('sem atrasado o início é -1, só com atrasados é 0, e sem ninguém a lista é vazia', () => {
+    const doDia = clientes.filter((c) => c.id.startsWith('dia-'))
+    const atrasados = clientes.filter((c) => c.id.startsWith('atrasado-'))
+    expect(rotas.rotaDeHojeFixa(doDia, hoje).inicioDosAtrasados).toBe(-1)
+    expect(rotas.rotaDeHojeFixa(atrasados, hoje).inicioDosAtrasados).toBe(0)
+    expect(rotas.rotaDeHojeFixa([], hoje)).toEqual({ itens: [], inicioDosAtrasados: -1 })
+  })
+})
+
+describe('rotaDaDataFixa', () => {
+  const data = '2026-11-30'
+  const clientes = [
+    fixo('dia-31-com-5', 1, 5, { diasDeVisita: [31] }),
+    fixo('ambos-sem-4', 4, undefined, { diasDeVisita: [31, 30], ordemPorDia: { '30': 1 } }),
+    fixo('dia-30-sem-2', 2, undefined, { diasDeVisita: [30] }),
+    fixo('dia-30-com-3', 9, 3, { diasDeVisita: [30] }),
+    fixo('arquivado', 3, 1, { diasDeVisita: [30], arquivado: true }),
+    fixo('outro-dia', 5, 2, { diasDeVisita: [5] }),
+    fixo('cobranca', 6, 4, { diasDeVisita: undefined, proximaCobranca: data }),
+  ]
+
+  it('traz os da data, sem número primeiro e depois pela ordem na rota, com o dia de cada um', () => {
+    const antes = structuredClone(clientes)
+    const porId = (id: string) => clientes.find((c) => c.id === id)!
+    const esperado = [
+      { cliente: porId('dia-30-sem-2'), dia: 30 },
+      { cliente: porId('ambos-sem-4'), dia: 30 },
+      { cliente: porId('dia-30-com-3'), dia: 30 },
+      { cliente: porId('dia-31-com-5'), dia: 31 },
+    ]
+    const itens = rotas.rotaDaDataFixa(clientes, data)
+    expect(itens).toEqual(esperado)
+    expect(itens[0].cliente).toBe(porId('dia-30-sem-2'))
+    expect(rotas.rotaDaDataFixa([...clientes].reverse(), data)).toEqual(esperado)
+    expect(clientes).toEqual(antes)
+  })
+
+  it('traz os mesmos clientes e dias de rotaDaData', () => {
+    const resumo = (itens: readonly { cliente: ClienteNaRota; dia: number }[]) =>
+      itens.map((item) => `${item.cliente.id}@${item.dia}`).sort()
+    expect(resumo(rotas.rotaDaDataFixa(clientes, data))).toEqual(resumo(rotas.rotaDaData(clientes, data)))
+  })
+})
+
+describe('cobrancasDaDataFixa', () => {
+  const data = '2026-11-30'
+  const deCobranca = (id: string, numero: number, ordemNaRota?: number, campos: Partial<ClienteNaRota> = {}) =>
+    fixo(id, numero, ordemNaRota, { diasDeVisita: undefined, proximaCobranca: data, ...campos })
+  const clientes = [
+    deCobranca('c-5-sem', 5),
+    deCobranca('c-2-com-9', 2, 9),
+    deCobranca('c-8-com-1', 8, 1),
+    deCobranca('c-3-sem', 3, undefined, { diasDeVisita: [5] }),
+    deCobranca('c-1-arquivado', 1, 2, { arquivado: true }),
+    deCobranca('c-4-dia', 4, 3, { diasDeVisita: [31] }),
+    deCobranca('c-6-outra-data', 6, 4, { proximaCobranca: '2026-11-29' }),
+  ]
+  const esperado = ['c-3-sem', 'c-5-sem', 'c-8-com-1', 'c-2-com-9']
+
+  it('traz as mesmas cobranças de cobrancasDaData, sem número primeiro e depois pela ordem na rota', () => {
+    const antes = structuredClone(clientes)
+    const lista = rotas.cobrancasDaDataFixa(clientes, data)
+    expect(lista.map((c) => c.id)).toEqual(esperado)
+    expect(lista[0]).toBe(clientes[3])
+    expect(lista.map((c) => c.id).sort()).toEqual(rotas.cobrancasDaData(clientes, data).map((c) => c.id).sort())
+    expect(rotas.cobrancasDaDataFixa([...clientes].reverse(), data).map((c) => c.id)).toEqual(esperado)
+    expect(clientes).toEqual(antes)
+  })
+})
+
+describe('erroDaOrdemNaRota', () => {
+  const todos = [
+    { ...fixo('maria', 1, 7), nome: 'Maria' },
+    { ...fixo('arquivado', 2, 8, { arquivado: true }), nome: 'Arquivado' },
+    { ...fixo('eu', 3, 9), nome: 'Eu' },
+    { ...fixo('sem-numero', 4), nome: 'Sem número' },
+  ]
+
+  it.each(['', '   '])('vazio é "sem número", sem erro (%j)', (texto) => {
+    expect(rotas.erroDaOrdemNaRota(texto, 'eu', todos)).toBeNull()
+  })
+
+  it.each(['abc', '2.5', '2,5', '1e3', '0x10', '12a', '7 7', '-'])('recusa %j: só número inteiro', (texto) => {
+    expect(rotas.erroDaOrdemNaRota(texto, 'eu', todos)).toBe('Só número inteiro')
+  })
+
+  it.each(['0', '-0', '-1', '10000', '99999999999999999999'])('recusa %j: fora de 1 a 9999', (texto) => {
+    expect(rotas.erroDaOrdemNaRota(texto, 'eu', todos)).toBe('Entre 1 e 9999')
+  })
+
+  it.each(['1', '9999', ' 12 ', '0012'])('aceita %j livre', (texto) => {
+    expect(rotas.erroDaOrdemNaRota(texto, 'eu', todos)).toBeNull()
+  })
+
+  it('recusa o número de outro cliente não arquivado, com o nome dele', () => {
+    expect(rotas.erroDaOrdemNaRota('7', 'eu', todos)).toBe('O número 7 já é de Maria')
+    expect(rotas.erroDaOrdemNaRota(' 007 ', 'eu', todos)).toBe('O número 7 já é de Maria')
+    expect(rotas.erroDaOrdemNaRota('9', 'maria', todos)).toBe('O número 9 já é de Eu')
+    expect(rotas.erroDaOrdemNaRota('7', 'cliente-novo', todos)).toBe('O número 7 já é de Maria')
+  })
+
+  it('aceita o número de um arquivado e o número que o próprio cliente já tem', () => {
+    expect(rotas.erroDaOrdemNaRota('8', 'eu', todos)).toBeNull()
+    expect(rotas.erroDaOrdemNaRota('9', 'eu', todos)).toBeNull()
+  })
+})
+
+describe('sugestaoDeOrdemNaRota', () => {
+  it('sem nenhum número, sugere 1', () => {
+    expect(rotas.sugestaoDeOrdemNaRota([])).toBe(1)
+    expect(rotas.sugestaoDeOrdemNaRota([fixo('a', 1), fixo('b', 2)])).toBe(1)
+  })
+
+  it('sugere o maior entre os não arquivados mais 1, em qualquer ordem', () => {
+    const todos = [fixo('a', 1, 3), fixo('b', 2, 12), fixo('c', 3, 7), fixo('d', 4)]
+    expect(rotas.sugestaoDeOrdemNaRota(todos)).toBe(13)
+    expect(rotas.sugestaoDeOrdemNaRota([...todos].reverse())).toBe(13)
+  })
+
+  it('ignora os arquivados', () => {
+    expect(rotas.sugestaoDeOrdemNaRota([fixo('a', 1, 12), fixo('z', 2, 50, { arquivado: true })])).toBe(13)
+    expect(rotas.sugestaoDeOrdemNaRota([fixo('z', 2, 50, { arquivado: true })])).toBe(1)
+  })
+
+  it('9998 sugere 9999; 9999 não tem sugestão', () => {
+    expect(rotas.sugestaoDeOrdemNaRota([fixo('a', 1, 9998)])).toBe(9999)
+    expect(rotas.sugestaoDeOrdemNaRota([fixo('a', 1, 9999)])).toBeNull()
+  })
+})
+
+describe('numerosRepetidos', () => {
+  it('junta quem divide o número com outro; sem número não conta como repetido', () => {
+    expect(rotas.numerosRepetidos([fixo('a', 1, 5), fixo('b', 2, 5), fixo('c', 3, 6), fixo('d', 4), fixo('e', 5)]))
+      .toEqual(new Set(['a', 'b']))
+  })
+
+  it('arquivado não conta', () => {
+    expect(rotas.numerosRepetidos([fixo('a', 1, 5), fixo('z', 2, 5, { arquivado: true })])).toEqual(new Set())
+    expect(rotas.numerosRepetidos([fixo('a', 1, 5), fixo('z', 2, 5, { arquivado: true }), fixo('b', 3, 5)]))
+      .toEqual(new Set(['a', 'b']))
+  })
+
+  it('pega três no mesmo número e dois pares ao mesmo tempo', () => {
+    expect(rotas.numerosRepetidos([
+      fixo('a', 1, 5), fixo('d', 4, 6), fixo('b', 2, 5), fixo('f', 6, 7), fixo('c', 3, 5), fixo('e', 5, 6),
+    ])).toEqual(new Set(['a', 'b', 'c', 'd', 'e']))
+  })
+
+  it('lista vazia não tem repetido', () => {
+    expect(rotas.numerosRepetidos([])).toEqual(new Set())
+  })
+})
+
+describe('numerosDoArraste', () => {
+  const arrastar = (bloco: readonly ClienteNaRota[], de: number, para: number, todos: readonly ClienteNaRota[] = bloco) =>
+    rotas.numerosDoArraste(bloco, de, para, todos)
+  const aplicarNumeros = (clientes: readonly ClienteNaRota[], numeros: readonly { clienteId: string; ordemNaRota: number }[]) =>
+    clientes.map((c) => {
+      const novo = numeros.find((n) => n.clienteId === c.id)
+      return novo ? { ...c, ordemNaRota: novo.ordemNaRota } : c
+    })
+  const ordem = (clientes: readonly ClienteNaRota[]) => [...clientes].sort(rotas.compararPorOrdemNaRota).map((c) => c.id)
+
+  describe('com inteiro livre entre os vizinhos', () => {
+    const bloco = [fixo('A', 1, 10), fixo('B', 2, 20), fixo('C', 3, 30)]
+
+    it('usa o menor livre entre o de cima e o de baixo', () => {
+      const numeros = arrastar(bloco, 2, 1)
+      expect(numeros).toEqual([{ clienteId: 'C', ordemNaRota: 11 }])
+      expect(ordem(aplicarNumeros(bloco, numeros))).toEqual(['A', 'C', 'B'])
+    })
+
+    it('confere o livre em todos os clientes, não só no bloco', () => {
+      expect(arrastar(bloco, 2, 1, [...bloco, fixo('X', 4, 11), fixo('Y', 5, 12)]))
+        .toEqual([{ clienteId: 'C', ordemNaRota: 13 }])
+    })
+
+    it('arquivado não ocupa número', () => {
+      expect(arrastar(bloco, 2, 1, [...bloco, fixo('Z', 4, 11, { arquivado: true })]))
+        .toEqual([{ clienteId: 'C', ordemNaRota: 11 }])
+    })
+
+    it('no topo, o de cima vale 0', () => {
+      expect(arrastar(bloco, 1, 0)).toEqual([{ clienteId: 'B', ordemNaRota: 1 }])
+    })
+
+    it('no fim, sem vizinho de baixo, vai para o primeiro livre depois do último', () => {
+      expect(arrastar(bloco, 0, 2)).toEqual([{ clienteId: 'A', ordemNaRota: 31 }])
+      expect(arrastar(bloco, 0, 2, [...bloco, fixo('X', 4, 31)])).toEqual([{ clienteId: 'A', ordemNaRota: 32 }])
+    })
+  })
+
+  describe('sem inteiro livre entre os vizinhos', () => {
+    it('o exemplo do prompt: 25, 26, 27, 28, 30, e o arrastado vai para depois do 25', () => {
+      const bloco = [fixo('A', 1, 25), fixo('B', 2, 26), fixo('C', 3, 27), fixo('D', 4, 28), fixo('E', 5, 30), fixo('M', 6, 40)]
+      const numeros = arrastar(bloco, 5, 1)
+      expect(numeros).toEqual([
+        { clienteId: 'M', ordemNaRota: 26 }, { clienteId: 'B', ordemNaRota: 27 },
+        { clienteId: 'C', ordemNaRota: 28 }, { clienteId: 'D', ordemNaRota: 29 },
+      ])
+      expect(ordem(aplicarNumeros(bloco, numeros))).toEqual(['A', 'M', 'B', 'C', 'D', 'E'])
+    })
+
+    it('desloca também quem está fora do bloco e para no primeiro buraco', () => {
+      const bloco = [fixo('A', 1, 25), fixo('B', 2, 26), fixo('M', 6, 40)]
+      const todos = [...bloco, fixo('C', 3, 27), fixo('D', 4, 28), fixo('E', 5, 30)]
+      expect(arrastar(bloco, 2, 1, todos)).toEqual([
+        { clienteId: 'M', ordemNaRota: 26 }, { clienteId: 'B', ordemNaRota: 27 },
+        { clienteId: 'C', ordemNaRota: 28 }, { clienteId: 'D', ordemNaRota: 29 },
+      ])
+    })
+
+    it('o número atual do arrastado conta como buraco', () => {
+      const bloco = [fixo('A', 1, 25), fixo('B', 2, 26), fixo('M', 3, 27), fixo('D', 4, 28)]
+      const numeros = arrastar(bloco, 2, 1)
+      expect(numeros).toEqual([{ clienteId: 'M', ordemNaRota: 26 }, { clienteId: 'B', ordemNaRota: 27 }])
+      expect(ordem(aplicarNumeros(bloco, numeros))).toEqual(['A', 'M', 'B', 'D'])
+    })
+
+    it('arquivado não ocupa o número nem é deslocado', () => {
+      const bloco = [fixo('A', 1, 25), fixo('B', 2, 26), fixo('M', 6, 40)]
+      const todos = [...bloco, fixo('Z', 3, 27, { arquivado: true }), fixo('D', 4, 28)]
+      expect(arrastar(bloco, 2, 1, todos)).toEqual([
+        { clienteId: 'M', ordemNaRota: 26 }, { clienteId: 'B', ordemNaRota: 27 },
+      ])
+    })
+
+    it('no topo, com 1 e 2 ocupados fora do bloco, desloca todos até o buraco', () => {
+      const bloco = [fixo('A', 1, 3), fixo('B', 2, 20)]
+      const todos = [fixo('X1', 3, 1), fixo('X2', 4, 2), ...bloco]
+      expect(arrastar(bloco, 1, 0, todos)).toEqual([
+        { clienteId: 'B', ordemNaRota: 1 }, { clienteId: 'X1', ordemNaRota: 2 },
+        { clienteId: 'X2', ordemNaRota: 3 }, { clienteId: 'A', ordemNaRota: 4 },
+      ])
+    })
+
+    it('dois clientes no mesmo número sobem juntos', () => {
+      const bloco = [fixo('A', 1, 25), fixo('P', 2, 26), fixo('Q', 3, 26), fixo('M', 4, 40)]
+      expect(arrastar(bloco, 3, 1)).toEqual([
+        { clienteId: 'M', ordemNaRota: 26 }, { clienteId: 'P', ordemNaRota: 27 }, { clienteId: 'Q', ordemNaRota: 27 },
+      ])
+    })
+
+    it('não grava o arrastado que já tem o número que receberia', () => {
+      const bloco = [fixo('W', 1, 4), fixo('X', 2, 5), fixo('M', 3, 5)]
+      const numeros = arrastar(bloco, 2, 1)
+      expect(numeros).toEqual([{ clienteId: 'X', ordemNaRota: 6 }])
+      expect(ordem(aplicarNumeros(bloco, numeros))).toEqual(['W', 'M', 'X'])
+    })
+  })
+
+  describe('limite de 9999', () => {
+    it('9999 pode ser o número livre', () => {
+      expect(arrastar([fixo('M', 1, 10), fixo('A', 2, 9998)], 0, 1)).toEqual([{ clienteId: 'M', ordemNaRota: 9999 }])
+    })
+
+    it('depois do 9999 não há número: vazio', () => {
+      expect(arrastar([fixo('M', 1, 10), fixo('A', 2, 9999)], 0, 1)).toEqual([])
+    })
+
+    it('o deslocamento pode chegar a 9999', () => {
+      const bloco = [fixo('S', 1), fixo('A', 2, 9997), fixo('B', 3, 9998)]
+      expect(arrastar(bloco, 0, 1)).toEqual([{ clienteId: 'S', ordemNaRota: 9998 }, { clienteId: 'B', ordemNaRota: 9999 }])
+    })
+
+    it('deslocamento que passaria de 9999: vazio', () => {
+      const bloco = [fixo('S', 1), fixo('A', 2, 9997), fixo('B', 3, 9998)]
+      expect(arrastar(bloco, 0, 1, [...bloco, fixo('C', 4, 9999)])).toEqual([])
+    })
+  })
+
+  describe('grupo sem número', () => {
+    const bloco = [fixo('S1', 1), fixo('S2', 2), fixo('S3', 3), fixo('A', 4, 1), fixo('B', 5, 9)]
+
+    it.each([[0, 1], [2, 0], [2, 1], [1, 0]])('sem número solto dentro do grupo sem número: nada muda (%i → %i)', (de, para) => {
+      expect(arrastar(bloco, de, para)).toEqual([])
+    })
+
+    it('sem número solto logo acima do primeiro numerado ganha número e desloca', () => {
+      const numeros = arrastar(bloco, 0, 2)
+      expect(numeros).toEqual([{ clienteId: 'S1', ordemNaRota: 1 }, { clienteId: 'A', ordemNaRota: 2 }])
+      expect(ordem(aplicarNumeros(bloco, numeros))).toEqual(['S2', 'S3', 'S1', 'A', 'B'])
+    })
+
+    it('sem número solto entre numerados ganha o número entre eles', () => {
+      expect(arrastar(bloco, 0, 3)).toEqual([{ clienteId: 'S1', ordemNaRota: 2 }])
+    })
+
+    it('sem número solto no fim ganha o seguinte do último', () => {
+      expect(arrastar(bloco, 0, 4)).toEqual([{ clienteId: 'S1', ordemNaRota: 10 }])
+    })
+
+    it.each([0, 1, 2, 3])('numerado solto no grupo sem número vai para a primeira posição numerada (para %i)', (para) => {
+      const numeros = arrastar(bloco, 4, para)
+      expect(numeros).toEqual([{ clienteId: 'B', ordemNaRota: 1 }, { clienteId: 'A', ordemNaRota: 2 }])
+      expect(ordem(aplicarNumeros(bloco, numeros))).toEqual(['S1', 'S2', 'S3', 'B', 'A'])
+    })
+
+    it.each([0, 1])('o primeiro numerado solto no grupo sem número fica onde está: vazio (para %i)', (para) => {
+      expect(arrastar([fixo('S1', 1), fixo('S2', 2), fixo('A', 3, 5), fixo('B', 4, 9)], 2, para)).toEqual([])
+    })
+
+    it.each([0, 1])('único numerado solto no grupo sem número vai para o fim, onde já estava: vazio (para %i)', (para) => {
+      expect(arrastar([fixo('S1', 1), fixo('S2', 2), fixo('A', 3, 40)], 2, para)).toEqual([])
+    })
+
+    it('bloco só de sem número: o arrastado para o fim ganha o menor livre de todos', () => {
+      const lista = [fixo('S1', 1), fixo('S2', 2)]
+      const numeros = arrastar(lista, 0, 1, [...lista, fixo('X', 3, 1), fixo('Y', 4, 2)])
+      expect(numeros).toEqual([{ clienteId: 'S1', ordemNaRota: 3 }])
+      expect(ordem(aplicarNumeros(lista, numeros))).toEqual(['S2', 'S1'])
+    })
+  })
+
+  describe('arraste sem efeito', () => {
+    const bloco = [fixo('S', 1), fixo('A', 2, 10), fixo('B', 3, 20)]
+
+    it.each([0, 1, 2])('soltar no mesmo lugar: vazio (%i)', (indice) => {
+      expect(arrastar(bloco, indice, indice)).toEqual([])
+    })
+
+    it.each([
+      [0, 9], [-1, 1], [0, 1.5], [9, 0], [1, -1], [1.5, 0], [3, 0], [0, 3],
+      [NaN, 1], [1, NaN], [Infinity, 1], [1, Infinity],
+    ])('índices inválidos de %s para %s: vazio, sem alterar nada', (de, para) => {
+      const todos = [...bloco, fixo('X', 4, 11)]
+      const antes = structuredClone(todos)
+      expect(arrastar(bloco, de, para, todos)).toEqual([])
+      expect(todos).toEqual(antes)
+    })
+
+    it('bloco vazio: vazio', () => {
+      expect(arrastar([], 0, 0)).toEqual([])
+    })
+
+    it('não altera o bloco nem a lista de todos', () => {
+      const todos = [...bloco, fixo('X', 4, 1)]
+      const antesDoBloco = structuredClone(bloco)
+      const antesDeTodos = structuredClone(todos)
+      arrastar(bloco, 2, 0, todos)
+      expect(bloco).toEqual(antesDoBloco)
+      expect(todos).toEqual(antesDeTodos)
+    })
+  })
+})

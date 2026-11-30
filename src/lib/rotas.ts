@@ -15,6 +15,7 @@ export type ClienteNaRota = {
   ultimoVisitado?: string
   visitadoAnterior?: string
   proximaCobranca?: string
+  ordemNaRota?: number
 }
 
 export const PASSO = 1000
@@ -268,6 +269,128 @@ export function arrasteNaRotaDaData(
     }))
   }
   return alteracoes
+}
+
+const MAIOR_ORDEM_NA_ROTA = 9999
+
+// Ordem fixa: primeiro quem não tem número, pelo `numero` do cliente; depois os numerados, pela
+// ordem na rota. A regra não garante número único, e dois aparelhos offline podem gravar o mesmo:
+// no empate, vale o `numero`.
+export function compararPorOrdemNaRota(a: ClienteNaRota, b: ClienteNaRota): number {
+  if (a.ordemNaRota === undefined && b.ordemNaRota !== undefined) return -1
+  if (a.ordemNaRota !== undefined && b.ordemNaRota === undefined) return 1
+  return (a.ordemNaRota ?? 0) - (b.ordemNaRota ?? 0) || a.numero - b.numero
+}
+
+export type ItemDaRotaFixa<C extends ClienteNaRota> = { cliente: C; estado: EstadoNaRota }
+
+export function rotaDeHojeFixa<C extends ClienteNaRota>(
+  clientes: readonly C[], hoje: string,
+): { itens: ItemDaRotaFixa<C>[]; inicioDosAtrasados: number } {
+  const doDia: ItemDaRotaFixa<C>[] = []
+  const atrasados: ItemDaRotaFixa<C>[] = []
+  for (const cliente of clientes) {
+    const estado = estadoNaRota(cliente, hoje)
+    if (estado.situacao === 'fora') continue
+    if (estado.atrasado) atrasados.push({ cliente, estado })
+    else doDia.push({ cliente, estado })
+  }
+  const porOrdem = (a: ItemDaRotaFixa<C>, b: ItemDaRotaFixa<C>) => compararPorOrdemNaRota(a.cliente, b.cliente)
+  return {
+    itens: [...doDia.sort(porOrdem), ...atrasados.sort(porOrdem)],
+    inicioDosAtrasados: atrasados.length > 0 ? doDia.length : -1,
+  }
+}
+
+export type ItemDaDataFixa<C extends ClienteNaRota> = { cliente: C; dia: number }
+
+export function rotaDaDataFixa<C extends ClienteNaRota>(clientes: readonly C[], data: string): ItemDaDataFixa<C>[] {
+  const itens: ItemDaDataFixa<C>[] = []
+  for (const cliente of clientes) {
+    if (cliente.arquivado) continue
+    const dia = diaNaData(cliente, data)
+    if (dia !== null) itens.push({ cliente, dia })
+  }
+  return itens.sort((a, b) => compararPorOrdemNaRota(a.cliente, b.cliente))
+}
+
+export function cobrancasDaDataFixa<C extends ClienteNaRota>(clientes: readonly C[], data: string): C[] {
+  return clientes
+    .filter((cliente) => !cliente.arquivado && cliente.proximaCobranca === data && diaNaData(cliente, data) === null)
+    .sort(compararPorOrdemNaRota)
+}
+
+// Vazio é "sem número": quem grava manda `deleteField()`, nunca 0 nem null (ver armadilhas.md,
+// "Ordem fixa na rota").
+export function erroDaOrdemNaRota(
+  texto: string, clienteId: string, todos: readonly (ClienteNaRota & { nome: string })[],
+): string | null {
+  const limpo = texto.trim()
+  if (limpo === '') return null
+  if (!/^-?\d+$/.test(limpo)) return 'Só número inteiro'
+  const numero = Number(limpo)
+  if (numero < 1 || numero > MAIOR_ORDEM_NA_ROTA) return 'Entre 1 e 9999'
+  const dono = todos.find((c) => c.id !== clienteId && !c.arquivado && c.ordemNaRota === numero)
+  return dono ? `O número ${numero} já é de ${dono.nome}` : null
+}
+
+export function sugestaoDeOrdemNaRota(todos: readonly ClienteNaRota[]): number | null {
+  const maior = Math.max(0, ...idsPorOrdemNaRota(todos).keys())
+  return maior < MAIOR_ORDEM_NA_ROTA ? maior + 1 : null
+}
+
+// Arquivado não ocupa número, como na unicidade de `numero` (armadilhas.md, "Invariantes sem
+// dono", item 1).
+function idsPorOrdemNaRota(todos: readonly ClienteNaRota[], foraDe?: string): Map<number, string[]> {
+  const ids = new Map<number, string[]>()
+  for (const cliente of todos) {
+    if (cliente.arquivado || cliente.ordemNaRota === undefined || cliente.id === foraDe) continue
+    const doNumero = ids.get(cliente.ordemNaRota)
+    if (doNumero) doNumero.push(cliente.id)
+    else ids.set(cliente.ordemNaRota, [cliente.id])
+  }
+  return ids
+}
+
+export function numerosRepetidos(todos: readonly ClienteNaRota[]): Set<string> {
+  return new Set([...idsPorOrdemNaRota(todos).values()].filter((ids) => ids.length > 1).flat())
+}
+
+export type NumeroNaRota = { clienteId: string; ordemNaRota: number }
+
+// `bloco` é o bloco visível do arraste, já na ordem de `compararPorOrdemNaRota`. `todos` entra
+// porque o número é único entre todos os não arquivados, não só entre os do bloco.
+export function numerosDoArraste(
+  bloco: readonly ClienteNaRota[], de: number, para: number, todos: readonly ClienteNaRota[],
+): NumeroNaRota[] {
+  if (!indiceDeArrasteValido(de, bloco.length) || !indiceDeArrasteValido(para, bloco.length)) return []
+  if (de === para) return []
+  const nova = [...bloco]
+  const [movido] = nova.splice(de, 1)
+  // Os sem número ficam no topo, pelo `numero`: ninguém pode ser solto no meio deles.
+  const semNumero = nova.filter((cliente) => cliente.ordemNaRota === undefined).length
+  if (para < semNumero) {
+    if (movido.ordemNaRota === undefined) return []
+    para = semNumero
+    if (para === de) return []
+  }
+  nova.splice(para, 0, movido)
+  const anterior = nova[para - 1]?.ordemNaRota ?? 0
+  const proximo = nova[para + 1]?.ordemNaRota ?? Infinity
+  const ocupados = idsPorOrdemNaRota(todos, movido.id)
+  let livre = anterior + 1
+  while (ocupados.has(livre)) livre++
+  if (livre > MAIOR_ORDEM_NA_ROTA) return []
+  if (livre < proximo) return [{ clienteId: movido.id, ordemNaRota: livre }]
+  // Sem inteiro livre entre os vizinhos: o arrastado fica com anterior + 1, e quem vem em
+  // sequência sobe um número até o primeiro buraco, em todos os clientes. Todo número antes de
+  // `livre` está ocupado, por construção.
+  const numeros: NumeroNaRota[] = []
+  if (movido.ordemNaRota !== anterior + 1) numeros.push({ clienteId: movido.id, ordemNaRota: anterior + 1 })
+  for (let numero = anterior + 1; numero < livre; numero++) {
+    for (const clienteId of ocupados.get(numero)!) numeros.push({ clienteId, ordemNaRota: numero + 1 })
+  }
+  return numeros
 }
 
 export type AlteracaoDeVisita = { definir: Record<string, string>; remover: string[] }
