@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
-  FieldPath,
   collection,
   deleteField,
   doc,
@@ -27,11 +26,15 @@ import { dataLocalISO } from '@/lib/data'
 import { identificarDispositivo } from '@/lib/dispositivo'
 import { db } from '@/lib/firebase'
 import { desmarcar, marcarAusente, marcarVisitado } from '@/lib/rotas'
-import type { Reordenacao } from '@/lib/rotas'
 import { confiancaDaLista, estadoDeSync } from '@/lib/sync'
 import type { Cliente } from '@/types/cliente'
 import { ClientesContext } from './clientes-context'
-import type { AcaoNaRota, ClientesContextValue, FalhaDeEscrita } from './clientes-context'
+import type {
+  AcaoNaRota,
+  AlteracaoDeOrdemNaRota,
+  ClientesContextValue,
+  FalhaDeEscrita,
+} from './clientes-context'
 
 const PREFIXO_SINCRONIZOU = 'crediario:sincronizou:'
 
@@ -73,6 +76,7 @@ function paraCliente(documento: QueryDocumentSnapshot<DocumentData>): Cliente {
     rotaDesde: dados.rotaDesde,
     ordemPorDia: dados.ordemPorDia,
     ordemDoDia: dados.ordemDoDia,
+    ordemNaRota: dados.ordemNaRota,
     ultimaMarca: dados.ultimaMarca,
     ultimaMarcaEm: dados.ultimaMarcaEm,
     ultimoVisitado: dados.ultimoVisitado,
@@ -89,16 +93,6 @@ function paraCliente(documento: QueryDocumentSnapshot<DocumentData>): Cliente {
 }
 
 const alteracaoDaMarca = { visitado: marcarVisitado, ausente: marcarAusente, desmarcar }
-
-// A ordem de um dia mora num mapa (`ordemPorDia`) compartilhado por todos os dias do
-// cliente: gravar o mapa inteiro faria dois aparelhos sobrescreverem um ao outro. Já
-// `ordemDoDia` é gravado inteiro, porque a regra exige `data` e `valor` juntos.
-function campoEValor(reordenacao: Reordenacao): [string | FieldPath, unknown] {
-  if (reordenacao.tipo === 'dia') {
-    return [new FieldPath('ordemPorDia', String(reordenacao.dia)), reordenacao.valor]
-  }
-  return ['ordemDoDia', { data: reordenacao.data, valor: reordenacao.valor }]
-}
 
 function codigoDoErro(falha: unknown): string {
   if (typeof falha !== 'object' || falha === null || !('code' in falha)) return ''
@@ -298,48 +292,25 @@ export function ClientesProvider({ children }: Readonly<{ children: ReactNode }>
     [businessId, registrarFalha],
   )
 
-  const reordenarRota = useCallback(
-    (reordenacoes: Reordenacao[]) => {
-      if (!businessId || reordenacoes.length === 0) return
+  // Um arraste pode empurrar vários clientes: vai tudo num lote só, ou nada entra, para a rota
+  // não ficar com metade dos números deslocados. `null` apaga o campo com `deleteField()`,
+  // porque a regra recusa 0 e null.
+  const definirOrdensNaRota = useCallback(
+    (alteracoes: AlteracaoDeOrdemNaRota[]) => {
+      if (!businessId || alteracoes.length === 0) return
 
       const dispositivo = identificarDispositivo()
-      const referenciaDe = (clienteId: string) =>
-        doc(db, 'businesses', businessId, 'clients', clienteId)
-      const falhou = (causa: unknown) => {
-        registrarFalha('Não foi possível salvar a nova ordem da rota.', causa)
-      }
-
-      if (reordenacoes.length === 1) {
-        const [reordenacao] = reordenacoes
-        const [campo, valor] = campoEValor(reordenacao)
-
-        updateDoc(
-          referenciaDe(reordenacao.clienteId),
-          campo,
-          valor,
-          'atualizadoEm',
-          serverTimestamp(),
-          'atualizadoPor',
-          dispositivo,
-        ).catch(falhou)
-        return
-      }
-
       const lote = writeBatch(db)
-      for (const reordenacao of reordenacoes) {
-        const [campo, valor] = campoEValor(reordenacao)
-
-        lote.update(
-          referenciaDe(reordenacao.clienteId),
-          campo,
-          valor,
-          'atualizadoEm',
-          serverTimestamp(),
-          'atualizadoPor',
-          dispositivo,
-        )
+      for (const { clienteId, ordemNaRota } of alteracoes) {
+        lote.update(doc(db, 'businesses', businessId, 'clients', clienteId), {
+          ordemNaRota: ordemNaRota === null ? deleteField() : ordemNaRota,
+          atualizadoEm: serverTimestamp(),
+          atualizadoPor: dispositivo,
+        })
       }
-      lote.commit().catch(falhou)
+      lote.commit().catch((causa: unknown) => {
+        registrarFalha('Não foi possível salvar a nova ordem da rota.', causa)
+      })
     },
     [businessId, registrarFalha],
   )
@@ -371,7 +342,7 @@ export function ClientesProvider({ children }: Readonly<{ children: ReactNode }>
       marcarNaRota,
       definirProximaCobranca,
       removerProximaCobranca,
-      reordenarRota,
+      definirOrdensNaRota,
     }
   }, [
     clientes,
@@ -387,7 +358,7 @@ export function ClientesProvider({ children }: Readonly<{ children: ReactNode }>
     marcarNaRota,
     definirProximaCobranca,
     removerProximaCobranca,
-    reordenarRota,
+    definirOrdensNaRota,
   ])
 
   return <ClientesContext.Provider value={valor}>{children}</ClientesContext.Provider>

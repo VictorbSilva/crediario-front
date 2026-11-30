@@ -1,10 +1,9 @@
 import { createElement, useContext } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { FieldPath, doc, setDoc } from 'firebase/firestore'
+import { doc, setDoc } from 'firebase/firestore'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Mock } from 'vitest'
 import { entradaDoCliente } from '@/lib/cliente'
-import type { Reordenacao } from '@/lib/rotas'
 import type { Cliente } from '@/types/cliente'
 import { ClientesContext } from './clientes-context'
 import type { ClientesContextValue, FalhaDeEscrita } from './clientes-context'
@@ -60,13 +59,6 @@ vi.mock('firebase/firestore', () => ({
   setDoc: vi.fn(() => Promise.resolve()),
   updateDoc: simulado.updateDoc,
   writeBatch: simulado.writeBatch,
-  FieldPath: class {
-    partes: string[]
-
-    constructor(...partes: string[]) {
-      this.partes = partes
-    }
-  },
 }))
 
 const cliente: Cliente = {
@@ -316,73 +308,56 @@ describe('marcarNaRota', () => {
   })
 })
 
-describe('reordenarRota', () => {
-  const doDia: Reordenacao = { clienteId: 'ana', tipo: 'dia', dia: 5, valor: 1500 }
-  const dehoje: Reordenacao = { clienteId: 'bia', tipo: 'hoje', data: '2026-10-14', valor: 2500 }
+describe('definirOrdensNaRota', () => {
+  const carimbos = { atualizadoEm: 'carimbo-do-servidor', atualizadoPor: 'aparelho' }
 
-  it('grava o dia de um arraste só por FieldPath, sem substituir o mapa inteiro', () => {
-    contexto().reordenarRota([doDia])
-    expect(doc).toHaveBeenCalledWith({}, 'businesses', 'loja-treino', 'clients', 'ana')
-    expect(simulado.updateDoc).toHaveBeenCalledTimes(1)
-    expect(simulado.updateDoc).toHaveBeenCalledWith(
-      'referencia', new FieldPath('ordemPorDia', '5'), 1500,
-      'atualizadoEm', 'carimbo-do-servidor', 'atualizadoPor', 'aparelho',
-    )
-    expect(simulado.writeBatch).not.toHaveBeenCalled()
-  })
-
-  it('grava a posição de hoje como o objeto inteiro { data, valor }', () => {
-    contexto().reordenarRota([dehoje])
-    expect(simulado.updateDoc).toHaveBeenCalledWith(
-      'referencia', 'ordemDoDia', { data: '2026-10-14', valor: 2500 },
-      'atualizadoEm', 'carimbo-do-servidor', 'atualizadoPor', 'aparelho',
-    )
-  })
-
-  it('manda um rebalanceamento inteiro em um único writeBatch', () => {
-    contexto().reordenarRota([doDia, dehoje, { clienteId: 'ana', tipo: 'dia', dia: 6, valor: 3000 }])
-    expect(simulado.updateDoc).not.toHaveBeenCalled()
+  it('grava os números de um arraste num lote só, no documento de cada cliente', () => {
+    contexto().definirOrdensNaRota([{ clienteId: 'ana', ordemNaRota: 26 }, { clienteId: 'bia', ordemNaRota: 27 }])
+    expect(doc).toHaveBeenNthCalledWith(1, {}, 'businesses', 'loja-treino', 'clients', 'ana')
+    expect(doc).toHaveBeenNthCalledWith(2, {}, 'businesses', 'loja-treino', 'clients', 'bia')
     expect(simulado.writeBatch).toHaveBeenCalledTimes(1)
-    expect(simulado.lote.update).toHaveBeenCalledTimes(3)
-    expect(simulado.lote.update).toHaveBeenNthCalledWith(
-      1, 'referencia', new FieldPath('ordemPorDia', '5'), 1500,
-      'atualizadoEm', 'carimbo-do-servidor', 'atualizadoPor', 'aparelho',
-    )
-    expect(simulado.lote.update).toHaveBeenNthCalledWith(
-      2, 'referencia', 'ordemDoDia', { data: '2026-10-14', valor: 2500 },
-      'atualizadoEm', 'carimbo-do-servidor', 'atualizadoPor', 'aparelho',
-    )
-    expect(simulado.lote.update).toHaveBeenNthCalledWith(
-      3, 'referencia', new FieldPath('ordemPorDia', '6'), 3000,
-      'atualizadoEm', 'carimbo-do-servidor', 'atualizadoPor', 'aparelho',
-    )
+    expect(simulado.lote.update.mock.calls).toEqual([
+      ['referencia', { ordemNaRota: 26, ...carimbos }],
+      ['referencia', { ordemNaRota: 27, ...carimbos }],
+    ])
     expect(simulado.lote.commit).toHaveBeenCalledTimes(1)
+    expect(simulado.updateDoc).not.toHaveBeenCalled()
+  })
+
+  it('um número só também vai em lote, com os carimbos', () => {
+    contexto().definirOrdensNaRota([{ clienteId: 'ana', ordemNaRota: 11 }])
+    expect(simulado.lote.update.mock.calls).toEqual([['referencia', { ordemNaRota: 11, ...carimbos }]])
+    expect(simulado.lote.commit).toHaveBeenCalledTimes(1)
+    expect(simulado.updateDoc).not.toHaveBeenCalled()
+  })
+
+  it('null apaga o número com deleteField, em vez de gravar 0 ou null', () => {
+    contexto().definirOrdensNaRota([{ clienteId: 'ana', ordemNaRota: null }, { clienteId: 'bia', ordemNaRota: 1 }])
+    expect(simulado.lote.update.mock.calls).toEqual([
+      ['referencia', { ordemNaRota: 'remover-campo', ...carimbos }],
+      ['referencia', { ordemNaRota: 1, ...carimbos }],
+    ])
   })
 
   it('não escreve com lista vazia nem sem empresa', () => {
-    contexto().reordenarRota([])
+    contexto().definirOrdensNaRota([])
     simulado.businessId = null
-    contexto().reordenarRota([doDia])
-    expect(simulado.updateDoc).not.toHaveBeenCalled()
+    contexto().definirOrdensNaRota([{ clienteId: 'ana', ordemNaRota: 3 }])
     expect(simulado.writeBatch).not.toHaveBeenCalled()
+    expect(simulado.lote.commit).not.toHaveBeenCalled()
+    expect(simulado.updateDoc).not.toHaveBeenCalled()
   })
 
-  it('empilha a falha da nova ordem quando o servidor recusa o update ou o lote', async () => {
+  it('empilha a falha da nova ordem quando o servidor recusa o lote', async () => {
     const causa = new Error('permission-denied')
     const erro = vi.spyOn(console, 'error').mockImplementation(() => undefined)
-    simulado.updateDoc.mockReturnValueOnce(Promise.reject(causa))
-    contexto().reordenarRota([doDia])
     simulado.lote.commit.mockReturnValueOnce(Promise.reject(causa))
-    contexto().reordenarRota([doDia, dehoje])
+    contexto().definirOrdensNaRota([{ clienteId: 'ana', ordemNaRota: 3 }])
     expect(falhasEmpilhadas()).toEqual([])
     await Promise.resolve()
     await Promise.resolve()
-    expect(erro).toHaveBeenCalledTimes(2)
-    expect(erro).toHaveBeenCalledWith('[clientes]', 'Não foi possível salvar a nova ordem da rota.', causa)
-    expect(falhasEmpilhadas().map((falha) => falha.mensagem)).toEqual([
-      'Não foi possível salvar a nova ordem da rota.',
-      'Não foi possível salvar a nova ordem da rota.',
-    ])
+    expect(erro).toHaveBeenCalledExactlyOnceWith('[clientes]', 'Não foi possível salvar a nova ordem da rota.', causa)
+    expect(falhasEmpilhadas().map((falha) => falha.mensagem)).toEqual(['Não foi possível salvar a nova ordem da rota.'])
     erro.mockRestore()
   })
 })

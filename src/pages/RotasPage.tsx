@@ -23,15 +23,13 @@ import { Nota } from '@/components/ui/Nota'
 import { useClientes } from '@/data/useClientes'
 import { dataBonita, dataLocalISO } from '@/lib/data'
 import {
-  arrasteNaRotaDaData,
-  arrasteNaRotaDeHoje,
-  cobrancasDaData,
+  cobrancasDaDataFixa,
   contagemPorData,
   dataDaVisita,
-  inicioDoBlocoDeAtrasados,
   mesSeguinte,
-  rotaDaData,
-  rotaDeHoje,
+  numerosDoArraste,
+  rotaDaDataFixa,
+  rotaDeHojeFixa,
 } from '@/lib/rotas'
 
 const INSTRUCOES: ScreenReaderInstructions = {
@@ -54,7 +52,7 @@ function antesDe(a: Mes, b: Mes): boolean {
 }
 
 export function RotasPage() {
-  const { clientes, carregando, erro, falhas, descartarFalha, marcarNaRota, reordenarRota } =
+  const { clientes, carregando, erro, falhas, descartarFalha, marcarNaRota, definirOrdensNaRota } =
     useClientes()
 
   const hoje = dataLocalISO(new Date())
@@ -62,6 +60,7 @@ export function RotasPage() {
   // `null` segue o dia de hoje, mesmo que o app fique aberto durante a virada da meia-noite.
   const [escolhida, setEscolhida] = useState<string | null>(null)
   const [mesVisivel, setMesVisivel] = useState<Mes>(() => mesDaData(hoje))
+  const [naoCabe, setNaoCabe] = useState(false)
 
   // App aberto na virada do mês: mês e data guardados num mês que já passou valem como o mês
   // atual e hoje, senão o calendário ficaria no mês velho com as duas setas desabilitadas.
@@ -76,18 +75,20 @@ export function RotasPage() {
     () => contagemPorData(clientes, mesMostrado.ano, mesMostrado.mes),
     [clientes, mesMostrado.ano, mesMostrado.mes],
   )
-  const itensHoje = useMemo(
-    () => (ehHoje ? rotaDeHoje(clientes, hoje) : []),
+  const rotaHoje = useMemo(
+    () => (ehHoje ? rotaDeHojeFixa(clientes, hoje) : { itens: [], inicioDosAtrasados: -1 }),
     [clientes, hoje, ehHoje],
   )
+  const itensHoje = rotaHoje.itens
+  const inicioDosAtrasados = rotaHoje.inicioDosAtrasados
   const itensData = useMemo(
-    () => (ehHoje ? [] : rotaDaData(clientes, dataEscolhida)),
+    () => (ehHoje ? [] : rotaDaDataFixa(clientes, dataEscolhida)),
     [clientes, dataEscolhida, ehHoje],
   )
-  // Na rota de hoje a cobrança já entra em `rotaDeHoje`; em outra data ela fica numa lista à
-  // parte, porque sem dia do mês não há `ordemPorDia` para o arraste gravar.
+  // Na rota de hoje a cobrança entra em `rotaDeHojeFixa`; em outra data ela fica numa lista à
+  // parte, sem alça.
   const cobrancas = useMemo(
-    () => (ehHoje ? [] : cobrancasDaData(clientes, dataEscolhida)),
+    () => (ehHoje ? [] : cobrancasDaDataFixa(clientes, dataEscolhida)),
     [clientes, dataEscolhida, ehHoje],
   )
   const ids = useMemo(
@@ -99,11 +100,12 @@ export function RotasPage() {
     [clientes],
   )
 
-  // Mouse com distância e toque com atraso: o mesmo gesto não pode ser ao mesmo tempo
-  // rolar a lista e arrastar um item. PointerSensor fica de fora de propósito.
+  // Mouse e toque só arrastam depois de 0,3 s segurando (decisão do Victor, para evitar mudança
+  // sem querer), com 8 px de folga: o mesmo gesto não pode ser ao mesmo tempo rolar a lista e
+  // arrastar um item. PointerSensor fica de fora de propósito.
   const sensores = useSensors(
-    useSensor(MouseSensor, { activationConstraint: { distance: 8 } }),
-    useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 8 } }),
+    useSensor(MouseSensor, { activationConstraint: { delay: 300, tolerance: 8 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 300, tolerance: 8 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   )
 
@@ -126,11 +128,15 @@ export function RotasPage() {
     const para = ids.indexOf(String(over.id))
     if (de === -1 || para === -1) return
 
-    reordenarRota(
-      ehHoje
-        ? arrasteNaRotaDeHoje(itensHoje, de, para, hoje, clientes)
-        : arrasteNaRotaDaData(itensData, de, para, dataEscolhida, clientes),
-    )
+    // O separador divide a rota de hoje em dois blocos, e o arraste só vale dentro do bloco de onde
+    // o cliente saiu: solto no outro, `para` cai fora do bloco e `numerosDoArraste` devolve [].
+    const corte = inicioDosAtrasados === -1 ? ids.length : inicioDosAtrasados
+    const [inicio, fim] = de < corte ? [0, corte] : [corte, ids.length]
+    const bloco = (ehHoje ? itensHoje : itensData).slice(inicio, fim).map((item) => item.cliente)
+
+    const numeros = numerosDoArraste(bloco, de - inicio, para - inicio, clientes)
+    setNaoCabe(numeros === null)
+    if (numeros && numeros.length > 0) definirOrdensNaRota(numeros)
   }
 
   function escolher(data: string) {
@@ -149,7 +155,6 @@ export function RotasPage() {
     }
   }
 
-  const inicioDosAtrasados = inicioDoBlocoDeAtrasados(itensHoje)
   const visitados = itensHoje.filter((item) => item.estado.situacao === 'visitado').length
   const ausentes = itensHoje.filter((item) => item.estado.ausenteHoje).length
   const atrasados = itensHoje.filter((item) => item.estado.atrasado).length
@@ -188,6 +193,14 @@ export function RotasPage() {
         </div>
       ) : null}
 
+      {naoCabe ? (
+        <div className="mb-4">
+          <Nota tom="alerta">
+            Não cabe mais número nesta posição. Libere números em outros clientes.
+          </Nota>
+        </div>
+      ) : null}
+
       <div className="grid items-start gap-5 lg:grid-cols-[320px_1fr]">
         <section aria-labelledby="titulo-dia-do-mes">
           <h2 id="titulo-dia-do-mes" className="mb-2 text-sm font-semibold text-slate-900">
@@ -217,8 +230,8 @@ export function RotasPage() {
           ) : (
             <div className="mb-4">
               <Nota tom="info">
-                Aqui você ajusta a ordem de visita. A ordem vale para este dia em todos os meses.
-                As marcas de visita ficam na rota de hoje.
+                Aqui você ajusta a ordem de visita. O número de cada cliente vale para todos os
+                dias da rota. As marcas de visita ficam na rota de hoje.
               </Nota>
             </div>
           )}
