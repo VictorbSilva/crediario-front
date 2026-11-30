@@ -15,6 +15,7 @@ import {
   sortableKeyboardCoordinates,
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
+import { NumeroNaRota } from '@/components/rotas/NumeroNaRota'
 import { ParadaDaRota, ParadaFixa } from '@/components/rotas/ParadaDaRota'
 import { SeletorDoDia } from '@/components/rotas/SeletorDoDia'
 import { EmptyState } from '@/components/ui/EmptyState'
@@ -28,9 +29,11 @@ import {
   dataDaVisita,
   mesSeguinte,
   numerosDoArraste,
+  numerosRepetidos,
   rotaDaDataFixa,
   rotaDeHojeFixa,
 } from '@/lib/rotas'
+import type { Cliente } from '@/types/cliente'
 
 const INSTRUCOES: ScreenReaderInstructions = {
   draggable:
@@ -52,8 +55,9 @@ function antesDe(a: Mes, b: Mes): boolean {
 }
 
 export function RotasPage() {
-  const { clientes, carregando, erro, falhas, descartarFalha, marcarNaRota, definirOrdensNaRota } =
-    useClientes()
+  const {
+    clientes, carregando, erro, confianca, falhas, descartarFalha, marcarNaRota, definirOrdensNaRota,
+  } = useClientes()
 
   const hoje = dataLocalISO(new Date())
 
@@ -61,6 +65,8 @@ export function RotasPage() {
   const [escolhida, setEscolhida] = useState<string | null>(null)
   const [mesVisivel, setMesVisivel] = useState<Mes>(() => mesDaData(hoje))
   const [naoCabe, setNaoCabe] = useState(false)
+  // O id, e não o cliente: o diálogo acompanha o snapshot e fecha se o cliente sair da lista.
+  const [numerando, setNumerando] = useState<string | null>(null)
 
   // App aberto na virada do mês: mês e data guardados num mês que já passou valem como o mês
   // atual e hoje, senão o calendário ficaria no mês velho com as duas setas desabilitadas.
@@ -95,6 +101,9 @@ export function RotasPage() {
     () => (ehHoje ? itensHoje : itensData).map((item) => item.cliente.id),
     [ehHoje, itensHoje, itensData],
   )
+  const repetidos = useMemo(() => numerosRepetidos(clientes), [clientes])
+  const clienteNumerando = numerando === null ? undefined : clientes.find((c) => c.id === numerando)
+  const numerar = (cliente: Cliente) => setNumerando(cliente.id)
   const nomes = useMemo(
     () => new Map(clientes.map((cliente) => [cliente.id, cliente.nome])),
     [clientes],
@@ -269,11 +278,18 @@ export function RotasPage() {
                             cliente={item.cliente}
                             estado={item.estado}
                             aoMarcar={marcarNaRota}
+                            aoNumerar={numerar}
+                            repetido={repetidos.has(item.cliente.id)}
                           />
                         </Fragment>
                       ))
                     : itensData.map((item) => (
-                        <ParadaDaRota key={item.cliente.id} cliente={item.cliente} />
+                        <ParadaDaRota
+                          key={item.cliente.id}
+                          cliente={item.cliente}
+                          aoNumerar={numerar}
+                          repetido={repetidos.has(item.cliente.id)}
+                        />
                       ))}
                 </ul>
               </SortableContext>
@@ -290,13 +306,29 @@ export function RotasPage() {
               </h3>
               <ul aria-labelledby="titulo-cobrancas-marcadas" className="flex max-w-3xl flex-col gap-2.5">
                 {cobrancas.map((cliente) => (
-                  <ParadaFixa key={cliente.id} cliente={cliente} cobrancaMarcada />
+                  <ParadaFixa
+                    key={cliente.id}
+                    cliente={cliente}
+                    cobrancaMarcada
+                    aoNumerar={numerar}
+                    repetido={repetidos.has(cliente.id)}
+                  />
                 ))}
               </ul>
             </>
           ) : null}
         </section>
       </div>
+
+      {clienteNumerando ? (
+        <NumeroNaRota
+          cliente={clienteNumerando}
+          clientes={clientes}
+          confiavel={confianca === 'confiavel'}
+          aoSalvar={definirOrdensNaRota}
+          aoFechar={() => setNumerando(null)}
+        />
+      ) : null}
     </div>
   )
 }
