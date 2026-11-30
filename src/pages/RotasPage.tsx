@@ -16,6 +16,7 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
 import { NumeroNaRota } from '@/components/rotas/NumeroNaRota'
+import type { AncoraDoBalao } from '@/components/rotas/NumeroNaRota'
 import { ParadaDaRota, ParadaFixa } from '@/components/rotas/ParadaDaRota'
 import { SeletorDoDia } from '@/components/rotas/SeletorDoDia'
 import { EmptyState } from '@/components/ui/EmptyState'
@@ -65,8 +66,9 @@ export function RotasPage() {
   const [escolhida, setEscolhida] = useState<string | null>(null)
   const [mesVisivel, setMesVisivel] = useState<Mes>(() => mesDaData(hoje))
   const [naoCabe, setNaoCabe] = useState(false)
-  // O id, e não o cliente: o diálogo acompanha o snapshot e fecha se o cliente sair da lista.
-  const [numerando, setNumerando] = useState<string | null>(null)
+  // O id, e não o cliente: o balão acompanha o snapshot e fecha se o cliente sair da lista. A âncora
+  // é onde estava o botão tocado, para o balão abrir junto dele.
+  const [numerando, setNumerando] = useState<{ clienteId: string; ancora: AncoraDoBalao } | null>(null)
 
   // App aberto na virada do mês: mês e data guardados num mês que já passou valem como o mês
   // atual e hoje, senão o calendário ficaria no mês velho com as duas setas desabilitadas.
@@ -102,8 +104,8 @@ export function RotasPage() {
     [ehHoje, itensHoje, itensData],
   )
   const repetidos = useMemo(() => numerosRepetidos(clientes), [clientes])
-  const clienteNumerando = numerando === null ? undefined : clientes.find((c) => c.id === numerando)
-  const numerar = (cliente: Cliente) => setNumerando(cliente.id)
+  const clienteNumerando = numerando === null ? undefined : clientes.find((c) => c.id === numerando.clienteId)
+  const numerar = (cliente: Cliente, ancora: AncoraDoBalao) => setNumerando({ clienteId: cliente.id, ancora })
   const nomes = useMemo(
     () => new Map(clientes.map((cliente) => [cliente.id, cliente.nome])),
     [clientes],
@@ -320,10 +322,11 @@ export function RotasPage() {
         </section>
       </div>
 
-      {clienteNumerando ? (
+      {numerando && clienteNumerando ? (
         <NumeroNaRota
           cliente={clienteNumerando}
           clientes={clientes}
+          ancora={numerando.ancora}
           confiavel={confianca === 'confiavel'}
           aoSalvar={definirOrdensNaRota}
           aoFechar={() => setNumerando(null)}

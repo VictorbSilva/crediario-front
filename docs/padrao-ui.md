@@ -192,3 +192,36 @@ mesmo `ModalDeFormulario` na mesma posição, e o React reaproveita o diálogo a
   botão secundário "Reativar acesso".
 - Desativar e reativar gravam e fecham o card. Se os interruptores foram mexidos, as permissões
   são gravadas antes, para a mudança não se perder sem aviso.
+
+## Rotas
+
+### Balão do número
+
+Pedido do Victor em 30/11/2026: o número de ordem do card da rota se edita num balão pequeno,
+ancorado no botão "+" (ou no número), e não no `ModalDeFormulario`.
+
+- **Quando usar:** um campo só, numa edição rápida a partir de um item da lista. Formulário com
+  mais de um campo, ou que precisa de rolagem, continua no `ModalDeFormulario`.
+- **Componente:** `NumeroNaRota` (`src/components/rotas/NumeroNaRota.tsx`). É um `<dialog>` aberto
+  com `showModal()`, com `aria-label` "Número na rota de {nome}", `backdrop:bg-slate-900/40` (a
+  tela escurece como nos outros modais) e `fixed m-0 overflow-visible bg-transparent p-0`.
+- **Posição:** o card passa o `getBoundingClientRect()` do botão tocado (`evento.currentTarget`),
+  e o balão calcula `top` e `left` num `useLayoutEffect`, depois de abrir e se medir. Abre 4 px
+  abaixo do botão, alinhado à esquerda dele. Com o meio do botão na metade de baixo da tela, abre
+  4 px acima, para o teclado do celular não cobrir. Nunca fica a menos de 8 px da borda da tela.
+  O `showModal()` vai no mesmo `useLayoutEffect`: fechado, o `<dialog>` não tem tamanho para medir.
+- **Fechar:** tocar fora (o clique cai no próprio `<dialog>`, `evento.target ===
+  evento.currentTarget`), o "x" ou Esc (`onClose`). O conteúdo fica num `<div>` interno, para o
+  toque dentro do balão não fechar. Fechar nunca grava.
+- **Conteúdo:** `rounded-xl bg-white p-2 shadow-lg`, com um `<form>` numa linha só (`flex
+  items-center gap-1.5`), para Enter salvar:
+  - campo com rótulo `sr-only` "Número de ordem", `inputMode="numeric"`, `maxLength={4}`,
+    `h-11 w-16 text-center text-lg font-bold tabular-nums`, com foco e o texto selecionado ao abrir;
+  - Salvar: botão de envio de 44 px (`h-11 w-11`), `bg-brand-600 text-white`, ícone `Check`,
+    `aria-label="Salvar"`;
+  - Tirar o número, só com o cliente numerado: 44 px, `border border-red-200 text-danger`, ícone
+    `Trash2`, `aria-label="Tirar o número"`;
+  - Fechar: 44 px, sem borda, `text-slate-500`, ícone `X`, `aria-label="Fechar"`, `type="button"`.
+- **Abaixo da linha**, só quando houver: o erro em `text-xs text-danger`, com `role="alert"` e
+  ligado ao campo por `aria-describedby`, e o aviso da lista não sincronizada em
+  `text-xs text-warning`. Os dois têm `max-w-[15rem]`, para o balão crescer o mínimo.
