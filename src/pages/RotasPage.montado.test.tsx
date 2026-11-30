@@ -5,8 +5,9 @@ import { KeyboardSensor, MouseSensor, TouchSensor } from '@dnd-kit/core'
 import type { DndContext } from '@dnd-kit/core'
 import { restrictToParentElement, restrictToVerticalAxis } from '@dnd-kit/modifiers'
 import { MemoryRouter } from 'react-router-dom'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ClientesContextValue } from '@/data/clientes-context'
+import { instalarDialogo } from '@/test/dialogo'
 import type { Cliente } from '@/types/cliente'
 import { RotasPage } from './RotasPage'
 
@@ -106,6 +107,10 @@ function soltar(ativo: string, sobre: string | null) {
 function escolherDia(rotulo: RegExp) {
   fireEvent.click(screen.getByRole('button', { name: rotulo }))
 }
+
+beforeAll(() => {
+  instalarDialogo()
+})
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
@@ -495,5 +500,110 @@ describe('RotasPage — soltar um arraste', () => {
     expect(anuncios.onDragCancel({ active: ana } as never)).toBe('Arrasto cancelado. Ana Lima ficou onde estava.')
     expect(anuncios.onDragStart({ active: { id: 'sumiu' } as never })).toBe('Pegou Cliente. Posição 0 de 4.')
     expect(dnd().accessibility?.screenReaderInstructions?.draggable).toMatch(/^Para mover este cliente/)
+  })
+})
+
+describe('RotasPage — número de ordem no card (O4)', () => {
+  const JOAO = cliente('joao', 21, 'João Reis', { proximaCobranca: '2026-10-20' })
+
+  function campoDoDialogo(): HTMLInputElement {
+    return screen.getByRole('textbox', { name: /^Número de ordem/ }) as HTMLInputElement
+  }
+
+  it('o "+" abre o diálogo com a sugestão; salvar grava pelo provider e fecha', () => {
+    simulado.clientes = estado([ANA, { ...BIA, ordemNaRota: 4 }, CAIO, DAVI])
+    montar()
+    expect(screen.queryByRole('heading', { name: 'Número na rota' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dar número de ordem a Ana Lima' }))
+
+    expect(screen.getByRole('heading', { name: 'Número na rota' })).toBeTruthy()
+    expect(campoDoDialogo().value).toBe('5')
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+    expect(simulado.clientes.definirOrdensNaRota).toHaveBeenCalledExactlyOnceWith([{ clienteId: 'ana', ordemNaRota: 5 }])
+    expect(screen.queryByRole('heading', { name: 'Número na rota' })).toBeNull()
+  })
+
+  it('o número em destaque abre o diálogo do próprio cliente; "Tirar o número" grava null', () => {
+    simulado.clientes = estado([ANA, { ...BIA, ordemNaRota: 4 }, CAIO])
+    montar()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Número de ordem 4 de Bia Souza. Trocar' }))
+
+    expect(screen.getByText('Bia Souza', { selector: 'p' })).toBeTruthy()
+    expect(campoDoDialogo().value).toBe('4')
+    fireEvent.click(screen.getByRole('button', { name: 'Tirar o número' }))
+    expect(simulado.clientes.definirOrdensNaRota).toHaveBeenCalledExactlyOnceWith([{ clienteId: 'bia', ordemNaRota: null }])
+  })
+
+  it('Cancelar fecha o diálogo sem gravar', () => {
+    montar()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dar número de ordem a Caio Reis' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+
+    expect(screen.queryByRole('heading', { name: 'Número na rota' })).toBeNull()
+    expect(simulado.clientes.definirOrdensNaRota).not.toHaveBeenCalled()
+  })
+
+  it('com a lista confiável não há aviso; com a parcial, o diálogo avisa e não sugere', () => {
+    montar()
+    fireEvent.click(screen.getByRole('button', { name: 'Dar número de ordem a Ana Lima' }))
+    expect(screen.queryByText(/não dá para conferir/)).toBeNull()
+    expect(campoDoDialogo().value).toBe('1')
+
+    cleanup()
+    simulado.clientes = estado(TODOS, { confianca: 'parcial' })
+    montar()
+    fireEvent.click(screen.getByRole('button', { name: 'Dar número de ordem a Ana Lima' }))
+    expect(screen.getByText(/não dá para conferir se outro cliente já tem este número/)).toBeTruthy()
+    expect(campoDoDialogo().value).toBe('')
+  })
+
+  it('o diálogo confere o número em todos os clientes, não só nos da rota de hoje', () => {
+    simulado.clientes = estado([ANA, { ...GIL, ordemNaRota: 9 }])
+    montar()
+    fireEvent.click(screen.getByRole('button', { name: 'Dar número de ordem a Ana Lima' }))
+
+    fireEvent.change(campoDoDialogo(), { target: { value: '9' } })
+
+    expect(screen.getByRole('alert').textContent).toBe('O número 9 já é de Gil Prado')
+  })
+
+  it('quem divide o número com outro mostra "Número repetido"; arquivado não conta', () => {
+    simulado.clientes = estado([
+      { ...ANA, ordemNaRota: 5 }, { ...CAIO, ordemNaRota: 5 }, { ...BIA, ordemNaRota: 6 },
+      { ...FABI, ordemNaRota: 6 }, DAVI,
+    ])
+    montar()
+
+    expect(within(item('Ana')).getByText('Número repetido')).toBeTruthy()
+    expect(within(item('Caio')).getByText('Número repetido')).toBeTruthy()
+    expect(within(item('Bia')).queryByText('Número repetido')).toBeNull()
+    expect(within(item('Davi')).queryByText('Número repetido')).toBeNull()
+  })
+
+  it('no planejamento de outra data, o card também tem o botão e mostra o repetido', () => {
+    simulado.clientes = estado([{ ...ANA, ordemNaRota: 5 }, { ...GIL, ordemNaRota: 5 }, { ...CAIO, ordemNaRota: 6 }])
+    montar()
+    escolherDia(/^20 de outubro/)
+
+    expect(ordem()).toEqual(['Ana', 'Gil'])
+    expect(within(item('Ana')).getByText('Número repetido')).toBeTruthy()
+    expect(within(item('Gil')).getByText('Número repetido')).toBeTruthy()
+    expect(within(item('Gil')).getByRole('button', { name: 'Número de ordem 5 de Gil Prado. Trocar' })).toBeTruthy()
+  })
+
+  it('na lista de cobranças de outra data, o card também tem o botão e mostra o repetido', () => {
+    simulado.clientes = estado([...TODOS, { ...JOAO, ordemNaRota: 3 }, { ...EVA, ordemNaRota: 3 }])
+    montar()
+    escolherDia(/^20 de outubro/)
+
+    const cobrancas = screen.getByRole('list', { name: 'Cobranças marcadas' })
+    expect(within(cobrancas).getByText('Número repetido')).toBeTruthy()
+    fireEvent.click(within(cobrancas).getByRole('button', { name: 'Número de ordem 3 de João Reis. Trocar' }))
+
+    expect(screen.getByText('João Reis', { selector: 'p' })).toBeTruthy()
+    expect(campoDoDialogo().value).toBe('3')
   })
 })

@@ -1,0 +1,112 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import type { ReactElement } from 'react'
+import { DndContext } from '@dnd-kit/core'
+import { SortableContext } from '@dnd-kit/sortable'
+import { MemoryRouter } from 'react-router-dom'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { Cliente } from '@/types/cliente'
+import { ParadaDaRota, ParadaFixa } from './ParadaDaRota'
+
+// O `ParadaDaRota.test.ts` cobre o corpo do card sem montar. Aqui o card monta, para clicar
+// no botão do número de ordem.
+
+const ANA: Cliente = {
+  id: 'ana', numero: 12, nome: 'Ana Lima', nomeBusca: 'ana lima', endereco: 'Rua A, 10',
+  cadastradoEm: '2026-09-03', criadoEm: null, atualizadoEm: null, atualizadoPor: 'x', pendente: false,
+}
+
+function arrastavel(card: ReactElement) {
+  return render(
+    <MemoryRouter>
+      <DndContext>
+        <SortableContext items={['ana']}>
+          <ul>{card}</ul>
+        </SortableContext>
+      </DndContext>
+    </MemoryRouter>,
+  )
+}
+
+function fixa(card: ReactElement) {
+  return render(
+    <MemoryRouter>
+      <ul>{card}</ul>
+    </MemoryRouter>,
+  )
+}
+
+afterEach(() => {
+  cleanup()
+})
+
+describe('ParadaDaRota — número de ordem', () => {
+  it('sem número, mostra o "+" de 44 px logo depois da alça, e ele pede para numerar', () => {
+    const aoNumerar = vi.fn()
+    arrastavel(<ParadaDaRota cliente={ANA} aoNumerar={aoNumerar} />)
+
+    const botoes = within(screen.getByRole('listitem')).getAllByRole('button')
+    expect(botoes.map((b) => b.getAttribute('aria-label'))).toEqual(['Arrastar Ana Lima', 'Dar número de ordem a Ana Lima'])
+    const mais = botoes[1]
+    expect(mais.className).toContain('min-h-11')
+    expect(mais.className).toContain('min-w-11')
+    expect(mais.className).not.toContain('touch-none')
+
+    fireEvent.click(mais)
+
+    expect(aoNumerar).toHaveBeenCalledExactlyOnceWith(ANA)
+  })
+
+  it('com número, mostra o número em destaque no lugar do "+", e ele também pede para numerar', () => {
+    const aoNumerar = vi.fn()
+    const comNumero = { ...ANA, ordemNaRota: 7 }
+    arrastavel(<ParadaDaRota cliente={comNumero} aoNumerar={aoNumerar} />)
+
+    const botao = screen.getByRole('button', { name: 'Número de ordem 7 de Ana Lima. Trocar' })
+    expect(botao.textContent).toBe('7')
+    expect(botao.className).toContain('min-h-11')
+    expect(screen.queryByRole('button', { name: /^Dar número de ordem/ })).toBeNull()
+
+    fireEvent.click(botao)
+
+    expect(aoNumerar).toHaveBeenCalledExactlyOnceWith(comNumero)
+  })
+
+  it('na lista de cobranças, sem alça, o botão vem logo depois do espaço da alça', () => {
+    const aoNumerar = vi.fn()
+    fixa(<ParadaFixa cliente={ANA} cobrancaMarcada aoNumerar={aoNumerar} />)
+
+    const li = screen.getByRole('listitem')
+    expect(within(li).queryByRole('button', { name: /^Arrastar/ })).toBeNull()
+    const mais = within(li).getByRole('button', { name: 'Dar número de ordem a Ana Lima' })
+    expect(mais.previousElementSibling?.getAttribute('aria-hidden')).toBe('true')
+
+    fireEvent.click(mais)
+
+    expect(aoNumerar).toHaveBeenCalledExactlyOnceWith(ANA)
+  })
+
+  it('sem quem numere, não há botão de número', () => {
+    arrastavel(<ParadaDaRota cliente={{ ...ANA, ordemNaRota: 7 }} />)
+
+    expect(screen.queryByRole('button', { name: /Número de ordem|Dar número/ })).toBeNull()
+  })
+})
+
+describe('ParadaDaRota — número repetido', () => {
+  it('cliente repetido mostra a pill de alerta "Número repetido"; os outros não', () => {
+    arrastavel(<ParadaDaRota cliente={{ ...ANA, ordemNaRota: 7 }} aoNumerar={vi.fn()} repetido />)
+    const pill = screen.getByText('Número repetido')
+    expect(pill.className).toContain('text-warning')
+
+    cleanup()
+    arrastavel(<ParadaDaRota cliente={{ ...ANA, ordemNaRota: 7 }} aoNumerar={vi.fn()} />)
+    expect(screen.queryByText('Número repetido')).toBeNull()
+  })
+
+  it('a parada fixa também mostra a pill', () => {
+    fixa(<ParadaFixa cliente={{ ...ANA, ordemNaRota: 7 }} aoNumerar={vi.fn()} repetido />)
+
+    expect(screen.getByText('Número repetido')).toBeTruthy()
+  })
+})

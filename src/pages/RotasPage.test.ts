@@ -6,7 +6,8 @@ import { RotasPage } from './RotasPage'
 
 type PropsDoSeletor = ComponentProps<typeof SeletorDoDia>
 
-// `useState` devolve, na ordem de chamada, `escolhida`, `mesVisivel` e `naoCabe` guardados pelo teste.
+// `useState` devolve, na ordem de chamada, `escolhida`, `mesVisivel`, `naoCabe` e `numerando`
+// guardados pelo teste.
 const estado = vi.hoisted(() => ({
   valores: [] as unknown[],
   setters: [] as ReturnType<typeof vi.fn>[],
@@ -45,8 +46,8 @@ function acharSeletor(no: ReactNode): ReactElement<PropsDoSeletor> | undefined {
 function renderizar(escolhida: string | null, mesVisivel: { ano: number; mes: number }) {
   const setEscolhida = vi.fn()
   const setMesVisivel = vi.fn()
-  estado.valores = [escolhida, mesVisivel, false]
-  estado.setters = [setEscolhida, setMesVisivel, vi.fn()]
+  estado.valores = [escolhida, mesVisivel, false, null]
+  estado.setters = [setEscolhida, setMesVisivel, vi.fn(), vi.fn()]
   estado.chamada = 0
   const seletor = acharSeletor(RotasPage())
   if (!seletor) throw new Error('Calendário ausente')
