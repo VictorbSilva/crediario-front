@@ -6,9 +6,11 @@ import {
   UID_DONO,
   UID_INTRUSO,
   caminhoCliente,
+  caminhoMembro,
   clienteComoOAppEscreve,
   clienteValido,
   criarAmbiente,
+  membroValido,
   veredito,
 } from './ambiente.ts'
 
@@ -666,6 +668,101 @@ describe('clients — endereço e próxima cobrança', () => {
         nomeBusca: 'maria a. santos',
         atualizadoEm: serverTimestamp(),
         atualizadoPor: 'celular-do-dono',
+      }))).toBe('permitido')
+  })
+})
+
+describe('clients — ordem na rota', () => {
+  async function semearSemOrdem(clientId: string, extra: Record<string, unknown> = {}) {
+    await semear(clientId, {
+      numero: 7,
+      nome: 'Maria Aparecida Santos',
+      nomeBusca: 'maria aparecida santos',
+      cadastradoEm: '2026-01-01',
+      criadoEm: new Date('2026-01-01'),
+      atualizadoEm: new Date('2026-01-01'),
+      atualizadoPor: 'importacao',
+      ...extra,
+    })
+  }
+
+  async function semearMembroAtivo(uid: string) {
+    await ambiente.withSecurityRulesDisabled(async (contexto) => {
+      await setDoc(doc(contexto.firestore() as unknown as Firestore, caminhoMembro(uid)), {
+        ...membroValido(),
+        criadoEm: new Date('2026-11-01T12:00:00Z'),
+        atualizadoEm: new Date('2026-11-01T12:00:00Z'),
+      })
+    })
+  }
+
+  for (const valor of [1, 9999]) {
+    it(`aceita criar com ordemNaRota ${valor}`, async () => {
+      expect(await veredito(setDoc(
+          doc(bancoDono(), caminhoCliente('c1')),
+          clienteValido({ ordemNaRota: valor }),
+        ))).toBe('permitido')
+    })
+
+    it(`aceita atualizar cliente sem ordem gravando ordemNaRota ${valor}`, async () => {
+      await semearSemOrdem('c1')
+      const referencia = doc(bancoDono(), caminhoCliente('c1'))
+      expect(await veredito(updateDoc(referencia, {
+          ordemNaRota: valor,
+          atualizadoEm: serverTimestamp(),
+          atualizadoPor: 'celular-do-dono',
+        }))).toBe('permitido')
+      expect((await getDoc(referencia)).data()!.ordemNaRota).toBe(valor)
+    })
+  }
+
+  it('aceita remover ordemNaRota com deleteField', async () => {
+    await semearSemOrdem('c1', { ordemNaRota: 12 })
+    const referencia = doc(bancoDono(), caminhoCliente('c1'))
+    expect(await veredito(updateDoc(referencia, {
+        ordemNaRota: deleteField(),
+        atualizadoEm: serverTimestamp(),
+        atualizadoPor: 'celular-do-dono',
+      }))).toBe('permitido')
+    expect((await getDoc(referencia)).data()!).not.toHaveProperty('ordemNaRota')
+  })
+
+  const invalidos: Array<[string, unknown]> = [
+    ['0', 0],
+    ['10000', 10000],
+    ['-1', -1],
+    ['fracionário (2.5)', 2.5],
+    ["em string ('7')", '7'],
+    ['null', null],
+  ]
+
+  for (const [caso, valor] of invalidos) {
+    it(`recusa ordemNaRota ${caso}`, async () => {
+      expect(await veredito(setDoc(
+          doc(bancoDono(), caminhoCliente('c1')),
+          clienteValido({ ordemNaRota: valor }),
+        ))).toBe('negado')
+    })
+  }
+
+  it('aceita editar o nome de cliente gravado sem ordemNaRota', async () => {
+    await semearSemOrdem('c1')
+    expect(await veredito(updateDoc(doc(bancoDono(), caminhoCliente('c1')), {
+        nome: 'Maria A. Santos',
+        nomeBusca: 'maria a. santos',
+        atualizadoEm: serverTimestamp(),
+        atualizadoPor: 'celular-do-dono',
+      }))).toBe('permitido')
+  })
+
+  it('aceita membro ativo gravando ordemNaRota', async () => {
+    await semearMembroAtivo('funcionario-1')
+    await semearSemOrdem('c1')
+    const banco = ambiente.authenticatedContext('funcionario-1', {}).firestore() as unknown as Firestore
+    expect(await veredito(updateDoc(doc(banco, caminhoCliente('c1')), {
+        ordemNaRota: 3,
+        atualizadoEm: serverTimestamp(),
+        atualizadoPor: 'celular-do-funcionario',
       }))).toBe('permitido')
   })
 })
