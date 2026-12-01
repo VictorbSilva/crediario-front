@@ -26,8 +26,12 @@ function binDoJavaHome() {
 const env = { ...process.env }
 const bin = binDoJavaHome()
 
+// No Windows a variável costuma se chamar `Path`, e a cópia de `process.env` é um objeto
+// comum, que diferencia maiúsculas. Escrever `env.PATH` criaria uma segunda variável.
+const chaveDoPath = Object.keys(env).find((chave) => chave.toUpperCase() === 'PATH') ?? 'PATH'
+
 if (bin && versaoMaiorDe(join(bin, 'java')) >= MINIMA) {
-  env.PATH = bin + delimiter + env.PATH
+  env[chaveDoPath] = env[chaveDoPath] ? bin + delimiter + env[chaveDoPath] : bin
 } else {
   const noCaminho = versaoMaiorDe('java')
   if (!(noCaminho >= MINIMA)) {

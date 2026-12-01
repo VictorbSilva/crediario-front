@@ -2020,6 +2020,16 @@ Quando nem o `JAVA_HOME` nem o `PATH` oferecem um JDK 21+, o wrapper falha com a
 versões impressas em vez de deixar o `firebase-tools` falhar sozinho — a mensagem original
 não diz qual `java` ele encontrou nem de onde.
 
+> **AVISO**
+> **No Windows, a variável costuma se chamar `Path`, não `PATH`.** `process.env` aceita os dois
+> nomes, mas a cópia `{ ...process.env }` é um objeto comum, que diferencia maiúsculas. Até
+> 01/12/2026 o wrapper gravava `env.PATH = bin + delimiter + env.PATH`. Rodado no PowerShell,
+> isso criava uma segunda variável com `...\jdk-21\bin;undefined`, e o processo filho ficava sem
+> o `node_modules\.bin` que o `npm run` tinha posto no `Path`. O resultado era o emulador subir e
+> o script morrer com `'vitest' não é reconhecido como um comando interno`. No Git Bash a
+> variável se chama `PATH`, e por isso o erro não aparecia lá nem no CI. O wrapper agora procura
+> a chave sem diferenciar maiúsculas e escreve nela.
+
 — referente a scripts/firebase-com-jdk.mjs, arquivo inteiro
 
 ## pwa-assets.config.ts
