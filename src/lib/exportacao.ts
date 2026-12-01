@@ -23,6 +23,8 @@ export type ClienteExportavel = {
   ordemPorDia?: Record<string, number>
   ordemDoDia?: { data: string; valor: number }
   ordemNaRota?: number
+  subOrdemNaRota?: number
+  desempateNaRota?: number
   ultimaMarca?: 'visitado' | 'ausente'
   ultimaMarcaEm?: string
   ultimoVisitado?: string
@@ -66,6 +68,9 @@ const COLUNAS = [
   'criadoEm',
   'atualizadoEm',
   'atualizadoPor',
+  // No fim, e não junto de `ordemNaRota`: a planilha de quem já exportava não muda de coluna.
+  'subOrdemNaRota',
+  'desempateNaRota',
 ] as const
 
 function iso(carimbo: CarimboExportavel): string | null {
@@ -82,7 +87,11 @@ function celula(cliente: ClienteExportavel, coluna: (typeof COLUNAS)[number]): s
     case 'numero':
       return String(cliente.numero)
     case 'ordemNaRota':
-      return cliente.ordemNaRota === undefined ? '' : String(cliente.ordemNaRota)
+    case 'subOrdemNaRota':
+    case 'desempateNaRota': {
+      const valor = cliente[coluna]
+      return valor === undefined ? '' : String(valor)
+    }
     case 'arquivado':
       return cliente.arquivado === true ? 'sim' : 'não'
     case 'criadoEm':
@@ -157,6 +166,8 @@ export function paraJSON(
       ordemPorDia: cliente.ordemPorDia,
       ordemDoDia: cliente.ordemDoDia,
       ordemNaRota: cliente.ordemNaRota,
+      subOrdemNaRota: cliente.subOrdemNaRota,
+      desempateNaRota: cliente.desempateNaRota,
       ultimaMarca: cliente.ultimaMarca,
       ultimaMarcaEm: cliente.ultimaMarcaEm,
       ultimoVisitado: cliente.ultimoVisitado,

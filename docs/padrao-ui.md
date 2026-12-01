@@ -215,8 +215,11 @@ ancorado no botão "+" (ou no número), e não no `ModalDeFormulario`.
   toque dentro do balão não fechar. Fechar nunca grava.
 - **Conteúdo:** `rounded-xl bg-white p-2 shadow-lg`, com um `<form>` numa linha só (`flex
   items-center gap-1.5`), para Enter salvar:
-  - campo com rótulo `sr-only` "Número de ordem", `inputMode="numeric"`, `maxLength={4}`,
-    `h-11 w-16 text-center text-lg font-bold tabular-nums`, com foco e o texto selecionado ao abrir;
+  - campo com rótulo `sr-only` "Número de ordem", que aceita "3" ou "3.1" (a vírgula vale como
+    ponto), `inputMode="decimal"`, `maxLength={8}`, `h-11 w-20 text-center text-lg font-bold
+    tabular-nums`, com foco e o texto selecionado ao abrir. Decimal, e não `numeric`: no iPhone o
+    teclado numérico não tem ponto nem vírgula, e o decimal em pt-BR mostra a vírgula. A largura
+    `w-20` cabe "12.10";
   - Salvar: botão de envio de 44 px (`h-11 w-11`), `bg-brand-600 text-white`, ícone `Check`,
     `aria-label="Salvar"`;
   - Tirar o número, só com o cliente numerado: 44 px, `border border-red-200 text-danger`, ícone
