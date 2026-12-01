@@ -303,10 +303,12 @@ tirar o número de um cliente. Tirar é apagar o campo, não gravar `0` nem `nul
 `permission-denied`, e offline essa recusa chega horas depois. O código que gravar o campo
 precisa mandar `deleteField()` quando o dono apagar o número.
 
-**A unicidade entre clientes fica no app**, como a de `numero` (ver o item 1 de
-[Invariantes sem dono](#1-unicidade-de-numero---com-dono-desde-21092026)). A regra enxerga só o
-documento sendo escrito e não varre a coleção, e dois aparelhos offline gravariam a mesma ordem
-de qualquer jeito. Dois clientes com `ordemNaRota: 5` passam pela regra.
+**A regra não confere unicidade entre clientes.** Ela enxerga só o documento sendo escrito e não
+varre a coleção, e dois aparelhos offline gravariam a mesma ordem de qualquer jeito. Dois clientes
+com `ordemNaRota: 5` passam pela regra. Desde 01/12/2026 é também o que o dono quer: ele pediu
+números repetidos entre clientes (ver "Sub-ordem e desempate", abaixo). Isto é diferente de
+`numero` (ver o item 1 de
+[Invariantes sem dono](#1-unicidade-de-numero---com-dono-desde-21092026)).
 
 **`ordemPorDia` e `ordemDoDia` continuam aceitos.** Aparelhos com o app anterior seguem gravando
 os dois, e tirá-los da lista fechada seria a porta de mão única de `rotaId`: `camposConhecidos()`
@@ -322,12 +324,57 @@ Os testes `aceita remover ordemNaRota com deleteField` e `aceita editar o nome d
 sem ordemNaRota` passam mesmo com a regra antiga, porque o documento sem o campo já era válido.
 Eles existem para pegar quem um dia tornar o campo obrigatório.
 
+**Sub-ordem e desempate — acrescentados em 01/12/2026.** O dono pediu números como 1.1, 1.2 e
+1.3 para separar a rota por bairro: o 1 é o bairro, e o número depois do ponto é o cliente dentro
+dele. Ele também quer números repetidos entre clientes e arrastar para reordenar os que têm o
+mesmo número. Decisão do Victor: o número da rota é `ordemNaRota` mais uma sub-ordem opcional.
+Dois campos entram em `camposConhecidos()` e `tiposValidos()`:
+
+- `subOrdemNaRota` — o número depois do ponto. "1.1" é `{ ordemNaRota: 1, subOrdemNaRota: 1 }`;
+  "1" continua `{ ordemNaRota: 1 }`, sem o campo.
+- `desempateNaRota` — a posição do cliente entre os que têm o mesmo número completo, gravada
+  quando o dono arrasta um deles. **É interno:** o dono não vê nem digita, e ele só ordena
+  clientes com o mesmo número. Não é parte do número.
+
+Os dois são inteiros de 1 a 999, opcionais, e **só existem junto com `ordemNaRota`**. `0`,
+`1000`, `-1`, `1.5`, `'1'` e `null` são recusados, e qualquer um dos dois sem `ordemNaRota`
+também. Tirar só a sub-ordem ou só o desempate é `deleteField()` neles, mantendo o
+`ordemNaRota`.
+
+**São dois inteiros, não um texto "1.1" nem um decimal.** Com decimal, 1.10 seria igual a 1.1.
+Mudar o tipo de `ordemNaRota` para decimal ou texto quebraria os números já gravados e os
+aparelhos com o app anterior. Com um campo novo ao lado, `ordemNaRota` continua inteiro, como
+sempre foi.
+
+**Número repetido é permitido** (pedido do dono em 01/12/2026). A regra não muda por isso, porque
+nunca conferiu unicidade. Dois clientes com `{ ordemNaRota: 1, subOrdemNaRota: 1 }` passam, e o
+mesmo vale para `desempateNaRota`. A ordem entre eles é o código que decide.
+
+> **AVISO**
+> **Tirar o número de um cliente é apagar os três campos na mesma escrita.** Um update que apaga
+> só o `ordemNaRota` e deixa `subOrdemNaRota` ou `desempateNaRota` é recusado, e offline essa
+> recusa chega horas depois. Em 01/12/2026, o código que tira o número
+> (`src/data/ClientesProvider.tsx`) apaga só o `ordemNaRota`, e o app anterior nos aparelhos
+> também. Os dois funcionam enquanto nenhum cliente tem os campos novos, e passam a ser recusados
+> no cliente que tiver um deles.
+
+O teste `recusa <campo> fracionário (1.5), mesmo com ordemNaRota` é o único que guarda o
+`is int` de cada campo. `'1'` e `null` continuam negados sem ele, por acidente, como acontece
+com `ordemNaRota`. Verificado por mutação à mão em 01/12/2026, nos dois campos: tirar a
+exigência de `ordemNaRota` derruba `recusa criar com <campo> sem ordemNaRota`, `recusa gravar
+<campo> em cliente sem ordemNaRota` e `recusa remover só o ordemNaRota, deixando <campo>`;
+`>= 0` é pego por `recusa <campo> 0`, `<= 1000` é pego por
+`recusa <campo> 1000`, e `>= 2` e `<= 998` são pegos pelos testes de aceite de 1 e 999. Os testes
+`aceita remover ordemNaRota e <campo> juntos`, `aceita remover só o <campo>` e `aceita editar o
+nome de cliente com ordemNaRota gravado sem <campo>` passam mesmo com a regra antiga, pelo mesmo
+motivo dos de `ordemNaRota`.
+
 > **AVISO**
 > A regra é publicada à mão, e **antes** de qualquer código gravar o campo, pelo mesmo motivo
-> dos campos de rota.
+> dos campos de rota. Vale para `subOrdemNaRota` e `desempateNaRota`.
 
 — referente a firestore.rules, `match /clients/{clientId}`, e tests/regras/clients.test.ts,
-`describe('clients — ordem na rota')`
+`describe('clients — ordem na rota')` e `describe('clients — sub-ordem e desempate na rota')`
 
 ## firestore.rules — sales, installments e payments
 

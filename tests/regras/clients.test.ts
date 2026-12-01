@@ -766,3 +766,135 @@ describe('clients — ordem na rota', () => {
       }))).toBe('permitido')
   })
 })
+
+describe('clients — sub-ordem e desempate na rota', () => {
+  async function semearCliente(clientId: string, extra: Record<string, unknown> = {}) {
+    await semear(clientId, {
+      numero: 7,
+      nome: 'Maria Aparecida Santos',
+      nomeBusca: 'maria aparecida santos',
+      cadastradoEm: '2026-01-01',
+      criadoEm: new Date('2026-01-01'),
+      atualizadoEm: new Date('2026-01-01'),
+      atualizadoPor: 'importacao',
+      ...extra,
+    })
+  }
+
+  function carimbo() {
+    return { atualizadoEm: serverTimestamp(), atualizadoPor: 'celular-do-dono' }
+  }
+
+  for (const campo of ['subOrdemNaRota', 'desempateNaRota']) {
+    describe(campo, () => {
+      for (const valor of [1, 999]) {
+        it(`aceita criar com ${campo} ${valor} junto com ordemNaRota`, async () => {
+          expect(await veredito(setDoc(
+              doc(bancoDono(), caminhoCliente('c1')),
+              clienteValido({ ordemNaRota: 1, [campo]: valor }),
+            ))).toBe('permitido')
+        })
+
+        it(`aceita gravar ${campo} ${valor} em cliente que já tem ordemNaRota`, async () => {
+          await semearCliente('c1', { ordemNaRota: 1 })
+          const referencia = doc(bancoDono(), caminhoCliente('c1'))
+          expect(await veredito(updateDoc(referencia, { [campo]: valor, ...carimbo() })))
+            .toBe('permitido')
+          expect((await getDoc(referencia)).data()![campo]).toBe(valor)
+        })
+      }
+
+      it(`aceita remover ordemNaRota e ${campo} juntos com deleteField`, async () => {
+        await semearCliente('c1', { ordemNaRota: 1, [campo]: 2 })
+        const referencia = doc(bancoDono(), caminhoCliente('c1'))
+        expect(await veredito(updateDoc(referencia, {
+            ordemNaRota: deleteField(),
+            [campo]: deleteField(),
+            ...carimbo(),
+          }))).toBe('permitido')
+        const dados = (await getDoc(referencia)).data()!
+        expect(dados).not.toHaveProperty('ordemNaRota')
+        expect(dados).not.toHaveProperty(campo)
+      })
+
+      it(`aceita remover só o ${campo}, mantendo ordemNaRota`, async () => {
+        await semearCliente('c1', { ordemNaRota: 1, [campo]: 2 })
+        const referencia = doc(bancoDono(), caminhoCliente('c1'))
+        expect(await veredito(updateDoc(referencia, { [campo]: deleteField(), ...carimbo() })))
+          .toBe('permitido')
+        const dados = (await getDoc(referencia)).data()!
+        expect(dados.ordemNaRota).toBe(1)
+        expect(dados).not.toHaveProperty(campo)
+      })
+
+      it(`recusa criar com ${campo} sem ordemNaRota`, async () => {
+        expect(await veredito(setDoc(
+            doc(bancoDono(), caminhoCliente('c1')),
+            clienteValido({ [campo]: 1 }),
+          ))).toBe('negado')
+      })
+
+      it(`recusa gravar ${campo} em cliente sem ordemNaRota`, async () => {
+        await semearCliente('c1')
+        expect(await veredito(updateDoc(
+            doc(bancoDono(), caminhoCliente('c1')),
+            { [campo]: 1, ...carimbo() },
+          ))).toBe('negado')
+      })
+
+      it(`recusa remover só o ordemNaRota, deixando ${campo}`, async () => {
+        await semearCliente('c1', { ordemNaRota: 1, [campo]: 2 })
+        expect(await veredito(updateDoc(
+            doc(bancoDono(), caminhoCliente('c1')),
+            { ordemNaRota: deleteField(), ...carimbo() },
+          ))).toBe('negado')
+      })
+
+      const invalidos: Array<[string, unknown]> = [
+        ['0', 0],
+        ['1000', 1000],
+        ['-1', -1],
+        ['fracionário (1.5)', 1.5],
+        ["em string ('1')", '1'],
+        ['null', null],
+      ]
+
+      for (const [caso, valor] of invalidos) {
+        it(`recusa ${campo} ${caso}, mesmo com ordemNaRota`, async () => {
+          expect(await veredito(setDoc(
+              doc(bancoDono(), caminhoCliente('c1')),
+              clienteValido({ ordemNaRota: 1, [campo]: valor }),
+            ))).toBe('negado')
+        })
+      }
+
+      it(`aceita editar o nome de cliente com ordemNaRota gravado sem ${campo}`, async () => {
+        await semearCliente('c1', { ordemNaRota: 1 })
+        expect(await veredito(updateDoc(doc(bancoDono(), caminhoCliente('c1')), {
+            nome: 'Maria A. Santos',
+            nomeBusca: 'maria a. santos',
+            ...carimbo(),
+          }))).toBe('permitido')
+      })
+
+      it(`aceita dois clientes com o mesmo ordemNaRota e o mesmo ${campo}`, async () => {
+        const banco = bancoDono()
+        expect(await veredito(setDoc(
+            doc(banco, caminhoCliente('c1')),
+            clienteValido({ numero: 7, ordemNaRota: 1, [campo]: 1 }),
+          ))).toBe('permitido')
+        expect(await veredito(setDoc(
+            doc(banco, caminhoCliente('c2')),
+            clienteValido({ numero: 8, ordemNaRota: 1, [campo]: 1 }),
+          ))).toBe('permitido')
+      })
+    })
+  }
+
+  it('aceita ordemNaRota, subOrdemNaRota e desempateNaRota no mesmo cliente', async () => {
+    expect(await veredito(setDoc(
+        doc(bancoDono(), caminhoCliente('c1')),
+        clienteValido({ ordemNaRota: 1, subOrdemNaRota: 2, desempateNaRota: 3 }),
+      ))).toBe('permitido')
+  })
+})
