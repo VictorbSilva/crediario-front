@@ -113,6 +113,20 @@ describe('ParadaDaRota — subnúmero', () => {
     expect(botao.textContent).toBe('1.10')
   })
 
+  // Num flex, o botão só cresce com o número se não encolher e o texto não quebrar: "12.10" numa
+  // linha só, nunca "12." em cima de "10".
+  it('com "12.10", o botão cresce com o número em vez de quebrar a linha', () => {
+    arrastavel(<ParadaDaRota cliente={{ ...ANA, ordemNaRota: 12, subOrdemNaRota: 10 }} aoNumerar={vi.fn()} />)
+
+    const botao = screen.getByRole('button', { name: 'Número de ordem 12.10 de Ana Lima. Trocar' })
+    expect(botao.textContent).toBe('12.10')
+    const classes = botao.className.split(' ')
+    expect(classes).toContain('whitespace-nowrap')
+    expect(classes).toContain('shrink-0')
+    expect(classes).toContain('min-w-11')
+    expect(classes.some((classe) => /^(w|max-w)-/.test(classe))).toBe(false)
+  })
+
   it('a parada fixa também mostra o número com ponto', () => {
     fixa(<ParadaFixa cliente={{ ...ANA, ordemNaRota: 3, subOrdemNaRota: 1 }} cobrancaMarcada aoNumerar={vi.fn()} />)
 

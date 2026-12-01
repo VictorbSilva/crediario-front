@@ -73,8 +73,16 @@ describe('NumeroNaRota — abertura', () => {
     expect(balao().open).toBe(true)
     expect(screen.getByRole('dialog', { name: 'Número na rota de Ana Lima' })).toBe(balao())
     expect(balao().className).toContain('backdrop:bg-slate-900/40')
-    expect(campo().getAttribute('inputmode')).toBe('numeric')
     expect(campo().maxLength).toBe(8)
+  })
+
+  // No iPhone, o teclado "numeric" não tem ponto nem vírgula, e o dono não teria como digitar 1,1.
+  it('o campo pede o teclado decimal, que tem a vírgula, e tem largura para "12.10"', () => {
+    montar(LIA)
+
+    expect(campo().getAttribute('inputmode')).toBe('decimal')
+    expect(campo().className.split(' ')).toContain('w-20')
+    expect(campo().className.split(' ')).not.toContain('w-16')
   })
 
   it('cliente sem número abre com a sugestão, selecionada e com foco, e sem "Tirar o número"', () => {

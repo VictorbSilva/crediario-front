@@ -116,13 +116,15 @@ export function NumeroNaRota({ cliente, clientes, confiavel, ancora, aoSalvar, a
             ref={campo}
             id={base + '-numero'}
             value={texto}
-            inputMode="numeric"
+            // "decimal", e não "numeric": no iPhone o teclado numérico não tem ponto nem vírgula. Em
+            // pt-BR o decimal mostra a vírgula, e `lerOrdemNaRota` aceita "1,1" como "1.1".
+            inputMode="decimal"
             maxLength={8}
             autoComplete="off"
             aria-invalid={erro ? true : undefined}
             aria-describedby={erro ? idDoErro : undefined}
             onChange={(evento) => setTexto(evento.target.value)}
-            className={`h-11 w-16 rounded-lg border bg-white text-center text-lg font-bold tabular-nums text-slate-900 outline-none focus:ring-1 ${
+            className={`h-11 w-20 rounded-lg border bg-white text-center text-lg font-bold tabular-nums text-slate-900 outline-none focus:ring-1 ${
               erro ? 'border-danger focus:ring-danger' : 'border-slate-200 focus:border-brand-600 focus:ring-brand-600'
             }`}
           />
