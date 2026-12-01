@@ -30,7 +30,6 @@ import {
   dataDaVisita,
   mesSeguinte,
   numerosDoArraste,
-  numerosRepetidos,
   rotaDaDataFixa,
   rotaDeHojeFixa,
 } from '@/lib/rotas'
@@ -103,7 +102,6 @@ export function RotasPage() {
     () => (ehHoje ? itensHoje : itensData).map((item) => item.cliente.id),
     [ehHoje, itensHoje, itensData],
   )
-  const repetidos = useMemo(() => numerosRepetidos(clientes), [clientes])
   const clienteNumerando = numerando === null ? undefined : clientes.find((c) => c.id === numerando.clienteId)
   const numerar = (cliente: Cliente, ancora: AncoraDoBalao) => setNumerando({ clienteId: cliente.id, ancora })
   const nomes = useMemo(
@@ -281,7 +279,6 @@ export function RotasPage() {
                             estado={item.estado}
                             aoMarcar={marcarNaRota}
                             aoNumerar={numerar}
-                            repetido={repetidos.has(item.cliente.id)}
                           />
                         </Fragment>
                       ))
@@ -290,7 +287,6 @@ export function RotasPage() {
                           key={item.cliente.id}
                           cliente={item.cliente}
                           aoNumerar={numerar}
-                          repetido={repetidos.has(item.cliente.id)}
                         />
                       ))}
                 </ul>
@@ -313,7 +309,6 @@ export function RotasPage() {
                     cliente={cliente}
                     cobrancaMarcada
                     aoNumerar={numerar}
-                    repetido={repetidos.has(cliente.id)}
                   />
                 ))}
               </ul>

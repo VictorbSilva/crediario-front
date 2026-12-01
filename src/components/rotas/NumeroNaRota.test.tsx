@@ -17,10 +17,13 @@ const ANA = cliente('ana', 12, 'Ana Lima')
 const MARIA = cliente('maria', 13, 'Maria Souza', { ordemNaRota: 7 })
 const BETO = cliente('beto', 14, 'Beto Reis', { ordemNaRota: 20 })
 const ZECA = cliente('zeca', 15, 'Zeca Arquivado', { ordemNaRota: 50, arquivado: true })
-const TODOS = [ANA, MARIA, BETO, ZECA]
+const LIA = cliente('lia', 16, 'Lia Prado', { ordemNaRota: 3, subOrdemNaRota: 1, desempateNaRota: 2 })
+const TODOS = [ANA, MARIA, BETO, ZECA, LIA]
 const NO_TOPO: AncoraDoBalao = { top: 100, bottom: 144, left: 20 }
 
-const AVISO = 'Este aparelho ainda não sincronizou a lista de clientes: não dá para conferir se outro cliente já tem este número.'
+function n(clienteId: string, ordemNaRota: number | null, subOrdemNaRota: number | null = null) {
+  return { clienteId, ordemNaRota, subOrdemNaRota, desempateNaRota: null }
+}
 
 function montar(alvo: Cliente, { clientes = TODOS, confiavel = true, ancora = NO_TOPO } = {}) {
   const aoSalvar = vi.fn()
@@ -64,14 +67,14 @@ afterEach(() => {
 })
 
 describe('NumeroNaRota — abertura', () => {
-  it('abre como modal, com o nome do cliente no rótulo, a tela escurecida e o campo de até 4 dígitos', () => {
+  it('abre como modal, com o nome do cliente no rótulo, a tela escurecida e o campo de até 8 caracteres', () => {
     montar(ANA)
 
     expect(balao().open).toBe(true)
     expect(screen.getByRole('dialog', { name: 'Número na rota de Ana Lima' })).toBe(balao())
     expect(balao().className).toContain('backdrop:bg-slate-900/40')
     expect(campo().getAttribute('inputmode')).toBe('numeric')
-    expect(campo().maxLength).toBe(4)
+    expect(campo().maxLength).toBe(8)
   })
 
   it('cliente sem número abre com a sugestão, selecionada e com foco, e sem "Tirar o número"', () => {
@@ -82,7 +85,6 @@ describe('NumeroNaRota — abertura', () => {
     expect([campo().selectionStart, campo().selectionEnd]).toEqual([0, 2])
     expect(erro()).toBeNull()
     expect(screen.queryByRole('button', { name: 'Tirar o número' })).toBeNull()
-    expect(screen.queryByText(AVISO)).toBeNull()
   })
 
   it('cliente com número abre com o número dele e oferece tirar o número', () => {
@@ -94,23 +96,28 @@ describe('NumeroNaRota — abertura', () => {
     expect(screen.getByRole('button', { name: 'Tirar o número' })).toBeTruthy()
   })
 
+  it('cliente com subnúmero abre com o número escrito com ponto, sem o desempate', () => {
+    montar(LIA)
+
+    expect(campo().value).toBe('3.1')
+    expect([campo().selectionStart, campo().selectionEnd]).toEqual([0, 3])
+  })
+
   it('sem número livre depois do maior, abre vazio', () => {
     montar(ANA, { clientes: [ANA, { ...BETO, ordemNaRota: 9999 }] })
 
     expect(campo().value).toBe('')
   })
 
-  it('com a lista sem sincronizar, avisa abaixo do campo e não sugere; o número atual continua no campo', () => {
+  it('com a lista sem sincronizar, não sugere e não avisa nada; o número atual continua no campo', () => {
     montar(ANA, { confiavel: false })
-    const aviso = screen.getByText(AVISO)
-    expect(aviso.className).toContain('text-warning')
-    expect(aviso.className).toContain('max-w-[15rem]')
     expect(campo().value).toBe('')
+    expect(balao().querySelectorAll('p')).toHaveLength(0)
 
     cleanup()
     montar(MARIA, { confiavel: false })
-    expect(screen.getByText(AVISO)).toBeTruthy()
     expect(campo().value).toBe('7')
+    expect(balao().querySelectorAll('p')).toHaveLength(0)
   })
 })
 
@@ -156,11 +163,12 @@ describe('NumeroNaRota — posição', () => {
 
 describe('NumeroNaRota — erros', () => {
   it.each([
-    ['abc', 'Só número inteiro'],
-    ['2.5', 'Só número inteiro'],
+    ['abc', 'Use um número como 3 ou 3.1'],
+    ['1.01', 'Use um número como 3 ou 3.1'],
     ['0', 'Entre 1 e 9999'],
     ['10000', 'Entre 1 e 9999'],
-    ['7', 'O número 7 já é de Maria Souza'],
+    ['1.0', 'Depois do ponto, de 1 a 999'],
+    ['1.1000', 'Depois do ponto, de 1 a 999'],
   ])('%j mostra "%s" abaixo do campo e não salva', (texto, mensagem) => {
     const { aoSalvar, aoFechar } = montar(ANA)
 
@@ -177,22 +185,25 @@ describe('NumeroNaRota — erros', () => {
     expect(aoFechar).not.toHaveBeenCalled()
   })
 
-  it('o número de um arquivado e o próprio número do cliente não são erro', () => {
-    montar(MARIA)
+  it('o número de outro cliente não é erro: repetir é permitido, e salva', () => {
+    const { aoSalvar } = montar(ANA)
 
-    digitar('50')
-    expect(erro()).toBeNull()
     digitar('7')
     expect(erro()).toBeNull()
     expect(campo().getAttribute('aria-describedby')).toBeNull()
+    digitar('3.1')
+    expect(erro()).toBeNull()
+    salvar()
+
+    expect(aoSalvar).toHaveBeenCalledExactlyOnceWith([n('ana', 3, 1)])
   })
 
-  it('com a lista sem sincronizar, ainda recusa o número que este aparelho já conhece', () => {
+  it('com a lista sem sincronizar, o número de outro cliente também não é erro', () => {
     montar(ANA, { confiavel: false })
 
     digitar('20')
 
-    expect(erro()).toBe('O número 20 já é de Beto Reis')
+    expect(erro()).toBeNull()
   })
 })
 
@@ -203,7 +214,7 @@ describe('NumeroNaRota — gravação', () => {
     digitar(' 0012 ')
     salvar()
 
-    expect(aoSalvar).toHaveBeenCalledExactlyOnceWith([{ clienteId: 'ana', ordemNaRota: 12 }])
+    expect(aoSalvar).toHaveBeenCalledExactlyOnceWith([n('ana', 12)])
     expect(aoFechar).toHaveBeenCalledTimes(1)
   })
 
@@ -213,7 +224,7 @@ describe('NumeroNaRota — gravação', () => {
     digitar('33')
     fireEvent.submit(campo().form!)
 
-    expect(aoSalvar).toHaveBeenCalledExactlyOnceWith([{ clienteId: 'ana', ordemNaRota: 33 }])
+    expect(aoSalvar).toHaveBeenCalledExactlyOnceWith([n('ana', 33)])
     expect(aoFechar).toHaveBeenCalledTimes(1)
   })
 
@@ -222,7 +233,21 @@ describe('NumeroNaRota — gravação', () => {
 
     salvar()
 
-    expect(aoSalvar).toHaveBeenCalledExactlyOnceWith([{ clienteId: 'ana', ordemNaRota: 21 }])
+    expect(aoSalvar).toHaveBeenCalledExactlyOnceWith([n('ana', 21)])
+  })
+
+  it.each([
+    ['3.1', 3, 1],
+    ['3,1', 3, 1],
+    ['2.5', 2, 5],
+    ['3.10', 3, 10],
+  ])('%j grava o inteiro e o subnúmero lidos, nunca o texto como número', (texto, ordemNaRota, subOrdemNaRota) => {
+    const { aoSalvar } = montar(ANA)
+
+    digitar(texto)
+    salvar()
+
+    expect(aoSalvar).toHaveBeenCalledExactlyOnceWith([n('ana', ordemNaRota, subOrdemNaRota)])
   })
 
   it('trocar o número de quem já tem grava o novo', () => {
@@ -231,15 +256,28 @@ describe('NumeroNaRota — gravação', () => {
     digitar('8')
     salvar()
 
-    expect(aoSalvar).toHaveBeenCalledExactlyOnceWith([{ clienteId: 'maria', ordemNaRota: 8 }])
+    expect(aoSalvar).toHaveBeenCalledExactlyOnceWith([n('maria', 8)])
   })
 
-  it('"Tirar o número" grava null e fecha', () => {
-    const { aoSalvar, aoFechar } = montar(MARIA)
+  it.each([
+    ['4', 4, null],
+    ['3', 3, null],
+    ['3.2', 3, 2],
+  ])('mudar o número completo de quem tem desempate (%j) zera o desempate: ele entra no fim dos iguais', (texto, ordemNaRota, subOrdemNaRota) => {
+    const { aoSalvar } = montar(LIA)
+
+    digitar(texto)
+    salvar()
+
+    expect(aoSalvar).toHaveBeenCalledExactlyOnceWith([n('lia', ordemNaRota, subOrdemNaRota)])
+  })
+
+  it('"Tirar o número" grava null nos três campos e fecha', () => {
+    const { aoSalvar, aoFechar } = montar(LIA)
 
     fireEvent.click(screen.getByRole('button', { name: 'Tirar o número' }))
 
-    expect(aoSalvar).toHaveBeenCalledExactlyOnceWith([{ clienteId: 'maria', ordemNaRota: null }])
+    expect(aoSalvar).toHaveBeenCalledExactlyOnceWith([n('lia', null)])
     expect(aoFechar).toHaveBeenCalledTimes(1)
   })
 
@@ -249,14 +287,21 @@ describe('NumeroNaRota — gravação', () => {
     digitar('  ')
     salvar()
 
-    expect(aoSalvar).toHaveBeenCalledExactlyOnceWith([{ clienteId: 'maria', ordemNaRota: null }])
+    expect(aoSalvar).toHaveBeenCalledExactlyOnceWith([n('maria', null)])
   })
 
-  it('salvar sem mudar nada fecha sem gravar', () => {
+  it('salvar sem mudar nada fecha sem gravar, mesmo escrito de outro jeito', () => {
     const comNumero = montar(MARIA)
     salvar()
     expect(comNumero.aoSalvar).not.toHaveBeenCalled()
     expect(comNumero.aoFechar).toHaveBeenCalledTimes(1)
+
+    cleanup()
+    const comSubnumero = montar(LIA)
+    digitar(' 3,1 ')
+    salvar()
+    expect(comSubnumero.aoSalvar).not.toHaveBeenCalled()
+    expect(comSubnumero.aoFechar).toHaveBeenCalledTimes(1)
 
     cleanup()
     const semNumero = montar(ANA, { confiavel: false })
@@ -288,10 +333,11 @@ describe('NumeroNaRota — fechar', () => {
   })
 
   it('tocar dentro do balão não fecha', () => {
-    const { aoFechar } = montar(MARIA, { confiavel: false })
+    const { aoFechar } = montar(MARIA)
 
     fireEvent.click(campo())
-    fireEvent.click(screen.getByText(AVISO))
+    digitar('abc')
+    fireEvent.click(screen.getByRole('alert'))
     fireEvent.click(balao().firstElementChild!)
 
     expect(aoFechar).not.toHaveBeenCalled()

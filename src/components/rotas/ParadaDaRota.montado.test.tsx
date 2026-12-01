@@ -104,20 +104,18 @@ describe('ParadaDaRota — número de ordem', () => {
   })
 })
 
-describe('ParadaDaRota — número repetido', () => {
-  it('cliente repetido mostra a pill de alerta "Número repetido"; os outros não', () => {
-    arrastavel(<ParadaDaRota cliente={{ ...ANA, ordemNaRota: 7 }} aoNumerar={vi.fn()} repetido />)
-    const pill = screen.getByText('Número repetido')
-    expect(pill.className).toContain('text-warning')
+describe('ParadaDaRota — subnúmero', () => {
+  it('com subnúmero, o botão mostra o número com ponto, e o rótulo também; o desempate não aparece', () => {
+    const comSubnumero = { ...ANA, ordemNaRota: 1, subOrdemNaRota: 10, desempateNaRota: 2 }
+    arrastavel(<ParadaDaRota cliente={comSubnumero} aoNumerar={vi.fn()} />)
 
-    cleanup()
-    arrastavel(<ParadaDaRota cliente={{ ...ANA, ordemNaRota: 7 }} aoNumerar={vi.fn()} />)
-    expect(screen.queryByText('Número repetido')).toBeNull()
+    const botao = screen.getByRole('button', { name: 'Número de ordem 1.10 de Ana Lima. Trocar' })
+    expect(botao.textContent).toBe('1.10')
   })
 
-  it('a parada fixa também mostra a pill', () => {
-    fixa(<ParadaFixa cliente={{ ...ANA, ordemNaRota: 7 }} aoNumerar={vi.fn()} repetido />)
+  it('a parada fixa também mostra o número com ponto', () => {
+    fixa(<ParadaFixa cliente={{ ...ANA, ordemNaRota: 3, subOrdemNaRota: 1 }} cobrancaMarcada aoNumerar={vi.fn()} />)
 
-    expect(screen.getByText('Número repetido')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Número de ordem 3.1 de Ana Lima. Trocar' }).textContent).toBe('3.1')
   })
 })

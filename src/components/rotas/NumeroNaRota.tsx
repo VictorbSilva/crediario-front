@@ -2,7 +2,8 @@ import { useId, useLayoutEffect, useRef, useState } from 'react'
 import type { SubmitEvent } from 'react'
 import { Check, Trash2, X } from 'lucide-react'
 import type { AlteracaoDeOrdemNaRota } from '@/data/clientes-context'
-import { erroDaOrdemNaRota, sugestaoDeOrdemNaRota } from '@/lib/rotas'
+import { erroDaOrdemNaRota, formatarOrdemNaRota, lerOrdemNaRota, sugestaoDeOrdemNaRota } from '@/lib/rotas'
+import type { NumeroDigitado } from '@/lib/rotas'
 import type { Cliente } from '@/types/cliente'
 
 /** Onde está, na tela, o botão do card que abriu o balão (`getBoundingClientRect()`). */
@@ -11,7 +12,7 @@ export type AncoraDoBalao = Readonly<{ top: number; bottom: number; left: number
 type NumeroNaRotaProps = Readonly<{
   cliente: Cliente
   clientes: readonly Cliente[]
-  /** A conferência é local, como a do `numero`: com a lista parcial, avisa e não sugere. */
+  /** A sugestão é local, como a do `numero`: com a lista parcial, não sugere. */
   confiavel: boolean
   ancora: AncoraDoBalao
   aoSalvar: (alteracoes: AlteracaoDeOrdemNaRota[]) => void
@@ -23,7 +24,7 @@ const ESPACO_DO_BOTAO = 4
 const BOTAO = 'flex h-11 w-11 shrink-0 items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600'
 
 function textoInicial(cliente: Cliente, clientes: readonly Cliente[], confiavel: boolean): string {
-  if (cliente.ordemNaRota !== undefined) return String(cliente.ordemNaRota)
+  if (cliente.ordemNaRota !== undefined) return formatarOrdemNaRota(cliente)
   const sugestao = confiavel ? sugestaoDeOrdemNaRota(clientes) : null
   return sugestao === null ? '' : String(sugestao)
 }
@@ -61,19 +62,37 @@ export function NumeroNaRota({ cliente, clientes, confiavel, ancora, aoSalvar, a
     campo.current?.select()
   }, [ancora])
 
-  const erro = erroDaOrdemNaRota(texto, cliente.id, clientes)
+  const erro = erroDaOrdemNaRota(texto)
   const idDoErro = base + '-erro'
 
-  function gravar(ordemNaRota: number | null) {
-    if (ordemNaRota !== (cliente.ordemNaRota ?? null)) aoSalvar([{ clienteId: cliente.id, ordemNaRota }])
+  // `null` tira o número e apaga os três campos. Com número, o desempate vai a `null`: o número
+  // completo mudou, e o cliente entra no fim dos iguais. Sem mudança, nada é gravado.
+  function gravar(lido: NumeroDigitado | null) {
+    const mudou = lido === null
+      ? cliente.ordemNaRota !== undefined
+      : lido.ordemNaRota !== cliente.ordemNaRota || lido.subOrdemNaRota !== (cliente.subOrdemNaRota ?? null)
+    if (mudou) {
+      aoSalvar([{
+        clienteId: cliente.id,
+        ordemNaRota: lido?.ordemNaRota ?? null,
+        subOrdemNaRota: lido?.subOrdemNaRota ?? null,
+        desempateNaRota: null,
+      }])
+    }
     aoFechar()
   }
 
+  // Grava só o que `lerOrdemNaRota` devolve, nunca `Number(texto)`: "2.5" viraria 2,5, que a regra
+  // recusa, e offline a recusa só chega horas depois.
   function enviar(evento: SubmitEvent<HTMLFormElement>) {
     evento.preventDefault()
     if (erro) return
-    const limpo = texto.trim()
-    gravar(limpo === '' ? null : Number(limpo))
+    if (texto.trim() === '') {
+      gravar(null)
+      return
+    }
+    const lido = lerOrdemNaRota(texto)
+    if (lido) gravar(lido)
   }
 
   return (
@@ -98,7 +117,7 @@ export function NumeroNaRota({ cliente, clientes, confiavel, ancora, aoSalvar, a
             id={base + '-numero'}
             value={texto}
             inputMode="numeric"
-            maxLength={4}
+            maxLength={8}
             autoComplete="off"
             aria-invalid={erro ? true : undefined}
             aria-describedby={erro ? idDoErro : undefined}
@@ -129,12 +148,6 @@ export function NumeroNaRota({ cliente, clientes, confiavel, ancora, aoSalvar, a
             {erro}
           </p>
         ) : null}
-        {confiavel ? null : (
-          <p className="mt-1.5 max-w-[15rem] text-xs text-warning">
-            Este aparelho ainda não sincronizou a lista de clientes: não dá para conferir se outro
-            cliente já tem este número.
-          </p>
-        )}
       </div>
     </dialog>
   )
