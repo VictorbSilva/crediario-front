@@ -19,6 +19,7 @@ export type Cliente = {
   rotaDesde?: string
   ordemPorDia?: Record<string, number>
   ordemDoDia?: { data: string; valor: number }
+  ordemNaRota?: number
   ultimaMarca?: 'visitado' | 'ausente'
   ultimaMarcaEm?: string
   ultimoVisitado?: string

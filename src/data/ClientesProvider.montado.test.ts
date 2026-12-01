@@ -45,13 +45,6 @@ vi.mock('firebase/firestore', () => ({
   setDoc: simulado.setDoc,
   updateDoc: simulado.updateDoc,
   writeBatch: () => simulado.lote,
-  FieldPath: class {
-    partes: string[]
-
-    constructor(...partes: string[]) {
-      this.partes = partes
-    }
-  },
 }))
 
 const CHAVE = 'crediario:sincronizou:loja-treino'
@@ -170,6 +163,13 @@ describe('ClientesProvider montado — listener', () => {
     expect(result.current.clientes[0]).toMatchObject({
       numero: 12, telefone: '(11) 9999-0000', diasDeVisita: [5], criadoEm: null, atualizadoEm: null, pendente: false,
     })
+  })
+
+  it('lê a ordem na rota de quem tem, e quem não tem fica sem o campo', () => {
+    const { result } = montar()
+    emitir([{ id: 'caio', dados: { ...ANA.dados, numero: 14, nome: 'Caio', ordemNaRota: 7 } }, ANA])
+
+    expect(result.current.clientes.map((c) => c.ordemNaRota)).toEqual([7, undefined])
   })
 
   it('lista só do cache num aparelho que nunca sincronizou não é confiável', () => {
@@ -341,11 +341,12 @@ describe('ClientesProvider montado — escritas', () => {
     result.current.editarCliente(ana, { ...entradaDoCliente(ana), nome: 'Ana Lima' })
     result.current.alternarArquivo(ana)
     result.current.marcarNaRota({ ...ana, diasDeVisita: [15] } as Cliente, 'ausente')
-    result.current.reordenarRota([{ clienteId: 'ana', tipo: 'dia', dia: 15, valor: 1500 }])
+    result.current.definirOrdensNaRota([{ clienteId: 'ana', ordemNaRota: 3 }])
 
     expect(simulado.setDoc).toHaveBeenCalledWith({ novoEm: { caminho: ['businesses', 'loja-principal', 'clients'] } }, expect.anything())
     const caminhos = (simulado.updateDoc.mock.calls as unknown as [unknown][]).map(([referencia]) => referencia)
-    expect(caminhos).toEqual(Array(4).fill({ caminho: ['businesses', 'loja-principal', 'clients', 'ana'] }))
+    const doLote = (simulado.lote.update.mock.calls as unknown as [unknown][]).map(([referencia]) => referencia)
+    expect([...caminhos, ...doLote]).toEqual(Array(4).fill({ caminho: ['businesses', 'loja-principal', 'clients', 'ana'] }))
   })
 
   it('sem empresa, nenhuma escrita sai', () => {
@@ -355,7 +356,7 @@ describe('ClientesProvider montado — escritas', () => {
     result.current.criarCliente(novo())
     result.current.alternarArquivo(ana)
     result.current.marcarNaRota(ana, 'visitado')
-    result.current.reordenarRota([{ clienteId: 'ana', tipo: 'dia', dia: 15, valor: 1500 }])
+    result.current.definirOrdensNaRota([{ clienteId: 'ana', ordemNaRota: 3 }])
 
     expect(result.current.editarCliente(ana, entradaDoCliente(ana))).toBe(false)
     expect(simulado.setDoc).not.toHaveBeenCalled()
@@ -412,53 +413,39 @@ describe('ClientesProvider montado — rota', () => {
     expect(result.current.falhas.map((f) => f.mensagem)).toEqual(['Não foi possível marcar a visita de Ana.'])
   })
 
-  it('a ordem de um dia vai por FieldPath, mexendo só naquele dia do mapa', () => {
-    const { result } = montar()
-
-    result.current.reordenarRota([{ clienteId: 'ana', tipo: 'dia', dia: 5, valor: 1500 }])
-
-    const [[referencia, campo, valor, ...resto]] = simulado.updateDoc.mock.calls as unknown as unknown[][]
-    expect(referencia).toEqual({ caminho: ['businesses', 'loja-treino', 'clients', 'ana'] })
-    expect(campo).toEqual({ partes: ['ordemPorDia', '5'] })
-    expect(valor).toBe(1500)
-    expect(resto).toEqual(['atualizadoEm', 'carimbo-do-servidor', 'atualizadoPor', 'aparelho'])
-  })
-
-  it('a ordem de hoje vai inteira, com data e valor juntos', () => {
-    const { result } = montar()
-
-    result.current.reordenarRota([{ clienteId: 'ana', tipo: 'hoje', data: HOJE, valor: -500 }])
-
-    const [[, campo, valor]] = simulado.updateDoc.mock.calls as unknown as unknown[][]
-    expect(campo).toBe('ordemDoDia')
-    expect(valor).toEqual({ data: HOJE, valor: -500 })
-  })
-
-  it('rebalancear vários clientes vai num lote só, ou nada entra', async () => {
+  it('os números de um arraste vão num lote só, ou nada entra', async () => {
     simulado.lote.commit.mockRejectedValue(new Error('negado'))
     const { result } = montar()
 
-    result.current.reordenarRota([
-      { clienteId: 'ana', tipo: 'dia', dia: 5, valor: 1000 },
-      { clienteId: 'bia', tipo: 'hoje', data: HOJE, valor: 2000 },
-    ])
+    result.current.definirOrdensNaRota([{ clienteId: 'ana', ordemNaRota: 26 }, { clienteId: 'bia', ordemNaRota: 27 }])
     await esvaziarFila()
 
     expect(simulado.updateDoc).not.toHaveBeenCalled()
     expect(simulado.lote.update.mock.calls).toEqual([
-      [{ caminho: ['businesses', 'loja-treino', 'clients', 'ana'] }, { partes: ['ordemPorDia', '5'] }, 1000, 'atualizadoEm', 'carimbo-do-servidor', 'atualizadoPor', 'aparelho'],
-      [{ caminho: ['businesses', 'loja-treino', 'clients', 'bia'] }, 'ordemDoDia', { data: HOJE, valor: 2000 }, 'atualizadoEm', 'carimbo-do-servidor', 'atualizadoPor', 'aparelho'],
+      [{ caminho: ['businesses', 'loja-treino', 'clients', 'ana'] }, { ordemNaRota: 26, atualizadoEm: 'carimbo-do-servidor', atualizadoPor: 'aparelho' }],
+      [{ caminho: ['businesses', 'loja-treino', 'clients', 'bia'] }, { ordemNaRota: 27, atualizadoEm: 'carimbo-do-servidor', atualizadoPor: 'aparelho' }],
     ])
     expect(simulado.lote.commit).toHaveBeenCalledTimes(1)
     expect(result.current.falhas.map((f) => f.mensagem)).toEqual(['Não foi possível salvar a nova ordem da rota.'])
   })
 
-  it('reordenação vazia não escreve nada', () => {
+  it('número apagado vai como deleteField', () => {
     const { result } = montar()
 
-    result.current.reordenarRota([])
+    result.current.definirOrdensNaRota([{ clienteId: 'ana', ordemNaRota: null }])
+
+    expect(simulado.lote.update.mock.calls).toEqual([
+      [{ caminho: ['businesses', 'loja-treino', 'clients', 'ana'] }, { ordemNaRota: 'remover-campo', atualizadoEm: 'carimbo-do-servidor', atualizadoPor: 'aparelho' }],
+    ])
+  })
+
+  it('lista vazia não escreve nada', () => {
+    const { result } = montar()
+
+    result.current.definirOrdensNaRota([])
 
     expect(simulado.updateDoc).not.toHaveBeenCalled()
+    expect(simulado.lote.update).not.toHaveBeenCalled()
     expect(simulado.lote.commit).not.toHaveBeenCalled()
   })
 })

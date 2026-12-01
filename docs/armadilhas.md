@@ -836,9 +836,9 @@ A busca por nome ou número filtra as duas listas, sem alterar os KPIs.
 ## src/pages/RotasPage.tsx e src/components/rotas/
 
 Segunda tela lendo e gravando dado real. Toda a regra de rota está em `src/lib/rotas.ts` (ver
-a seção própria); a tela só liga: `rotaDeHoje`/`rotaDaData` montam a lista, `arrasteNaRotaDeHoje`/
-`arrasteNaRotaDaData` dizem o que gravar, `marcarVisitado`/`marcarAusente`/`desmarcar` dizem o
-que mudar na marca. As gravações são `marcarNaRota` e `reordenarRota`, em
+a seção própria); a tela só liga: `rotaDeHojeFixa`/`rotaDaDataFixa`/`cobrancasDaDataFixa` montam
+as listas, `numerosDoArraste` diz que números gravar, `marcarVisitado`/`marcarAusente`/`desmarcar`
+dizem o que mudar na marca. As gravações são `marcarNaRota` e `definirOrdensNaRota`, em
 `src/data/ClientesProvider.tsx`, sem `await` e com `.catch()` empilhando em `falhas` — e a
 página **renderiza** `falhas`, como `ClientesPage` e o carnê: cada tela que escreve mostra as
 suas, senão a recusa do servidor, que offline chega horas depois, não aparece para ninguém.
@@ -857,10 +857,13 @@ o pagamento contra a venda.
 > arrastar o dedo é rolar a lista: se o item inteiro tivesse `touch-action: none`, a rota de um
 > dia com dezenas de clientes não rolaria mais pelo corpo do item, e o dono ficaria preso. Por isso o
 > `useSortable` só ativa pelo botão da alça (`setActivatorNodeRef`), com `touch-none` e 44 px
-> de alvo; o resto do item mantém o `touch-action` padrão. O `TouchSensor` pede 200 ms de
-> pressão e tolera 8 px de deslize antes de começar a arrastar — é o que separa "segurar a
-> alça" de "passar o dedo". O `MouseSensor` pede 8 px de distância, para um clique simples na
-> alça não virar arrasto. **`PointerSensor` ficou de fora de propósito:** o plano da tarefa
+> de alvo; o resto do item mantém o `touch-action` padrão. **Desde 30/11/2026, `TouchSensor` e
+> `MouseSensor` pedem 0,3 s segurando a alça** (`delay: 300`), com 8 px de folga
+> (`tolerance: 8`), antes de começar a arrastar. Decisão do Victor, para evitar mudança sem
+> querer: com a ordem fixa, um arraste acidental muda o número do cliente em todos os dias. No
+> toque é o que separa "segurar a alça" de "passar o dedo"; no mouse, um clique ou um puxão
+> rápido na alça não vira arrasto. Até então o toque pedia 200 ms e o mouse, 8 px de distância,
+> sem espera. **`PointerSensor` ficou de fora de propósito:** o plano da tarefa
 > manda usar sensores de mouse e de toque separados, por causa do iPhone, que é o aparelho que
 > mais importa. **Isto ainda não foi testado num iPhone** — e o emulador do DevTools não é
 > garantia do comportamento de rolagem do Safari.
@@ -880,47 +883,54 @@ parcela vencida (`src/lib/parcelas.ts`), que esta tela não lê de propósito (v
 novo" acima). O Victor confundiu os dois ao testar, e o dono vai confundir também, por isso a
 tela nunca diz "atrasado" sozinho: o KPI é "Visitas atrasadas", a pill é "Visita pendente desde
 {data}" e o separador é "Visitas de dias anteriores". Só os textos mudaram; no código os nomes
-continuam `atrasado` e `inicioDoBlocoDeAtrasados`.
+continuam `atrasado` e `inicioDosAtrasados`.
 
 > **AVISO**
-> **A ordem de um dia é gravada com `FieldPath`, nunca com o mapa inteiro.** `ordemPorDia` é um
-> mapa dia → valor. `updateDoc(ref, { ordemPorDia: { '5': 1500 } })` **substitui o mapa**:
-> se o celular reordena o dia 5 enquanto o computador reordena o dia 12, quem sincronizar por
-> último apagaria o dia do outro. `new FieldPath('ordemPorDia', '5')` muda só esse dia. Já
-> `ordemDoDia` vai inteiro, como `{ data, valor }`, porque a regra exige os dois juntos (ver a
-> seção do `rotas.ts`). Um arraste simples é um `updateDoc`; um rebalanceamento, que pode
-> alterar vários clientes e vários dias, vai num único `writeBatch` — gravar só parte dele
-> deixaria a rota com chaves de escalas diferentes. Cada escrita leva `atualizadoEm` e
-> `atualizadoPor`, exigidos pela regra do cliente.
+> **Os números de um arraste vão num único `writeBatch`.** `definirOrdensNaRota` recebe o
+> retorno de `numerosDoArraste` e grava, em cada cliente, `ordemNaRota`, `atualizadoEm` e
+> `atualizadoPor` (os dois últimos exigidos pela regra do cliente), num lote só, mesmo quando é
+> um cliente só. Um arraste sem buraco desloca vários clientes, inclusive de outros dias: gravar
+> só parte deixaria dois clientes com o mesmo número. `null` vira `deleteField()`, porque a
+> regra recusa `0` e `null` (ver "Ordem fixa na rota", na seção de `firestore.rules`). Sem
+> `await`, com `.catch()` empilhando "Não foi possível salvar a nova ordem da rota." em `falhas`.
+>
+> `ordemPorDia` e `ordemDoDia` não são mais lidos para a ordem nem gravados por este app.
+> Continuam no tipo `Cliente`, no backup e na regra, porque aparelhos com o app anterior ainda
+> os gravam.
 
 **O separador "Visitas de dias anteriores" marca o início do bloco de atrasados, e a posição
-vem da lib.** A tela desenha o separador antes do item em `inicioDoBlocoDeAtrasados(itensHoje)`,
-a mesma função que `arrasteNaRotaDeHoje` usa: o primeiro item com chave na faixa de
-`BASE_ATRASADO` (ver a seção do `rotas.ts`). Não há cópia do critério na tela — até 15/10
-havia, `ehAtrasadoSolto`, e ela foi removida. Desde 15/10 o dono reordena os atrasados como
-quiser, por isso o texto perdeu o "· da mais antiga para a mais nova". Cliente do dia solto
-dentro ou depois do bloco para logo acima do separador. Um atrasado solto entre o último
-cliente do dia e o primeiro do bloco recebe a média das duas chaves, que hoje fica abaixo de
-`BASE_ATRASADO`: a ordem dos itens é a escolhida, mas ele aparece **acima** do separador. A
-partir de 19/05/2027 essa média passa a cair na faixa, e o mesmo gesto o deixa abaixo. É só
-visual e só vale para o dia, porque `ordemDoDia` expira.
+vem da lib.** `rotaDeHojeFixa` devolve os itens e `inicioDosAtrasados`, e a tela desenha o
+separador antes desse índice. Os blocos são decididos por `estado.atrasado`, não pelo número:
+um atrasado com número 1 continua abaixo do separador. **O arraste só vale dentro do próprio
+bloco:** soltar um cliente do dia no bloco de atrasados, ou o contrário, não grava nada, e o
+item volta ao lugar. Dentro do bloco, a tela passa a `numerosDoArraste` só os clientes daquele
+bloco, com os índices contados a partir do início dele. Até 30/11/2026 o separador vinha de
+`inicioDoBlocoDeAtrasados` e da faixa de chaves `BASE_ATRASADO`, e um cliente do dia solto no
+bloco parava logo acima dele; isso deixou de valer.
 
 **`hoje` é calculado a cada renderização, e a data escolhida nasce `null`.** `null` significa
 "hoje", então um app deixado aberto na virada da meia-noite passa a mostrar a rota do dia novo
 em vez de ficar parado no dia que já acabou. Escolher hoje no calendário volta a `null`;
 escolher outra data grava a string `'YYYY-MM-DD'` dela. Só hoje mostra marcas e KPIs
-(`rotaDeHoje` + `arrasteNaRotaDeHoje`); qualquer outra data é planejamento (`rotaDaData` +
-`arrasteNaRotaDaData`). **Trocar os dois pares grava ordem no dia errado:** a rota de hoje
-leva atrasados com `ordemDoDia`, e a da data só grava `ordemPorDia` com o dia de cada item.
+(`rotaDeHojeFixa`, em dois blocos); qualquer outra data é planejamento (`rotaDaDataFixa`, um
+bloco só). As duas gravam pelo mesmo `numerosDoArraste`, porque o número é um só por cliente.
 
 **O calendário vai só do mês atual ao seguinte.** `mesVisivel` nasce no mês de hoje;
 "Próximo mês" só funciona no mês atual e abre o dia 1 do seguinte, "Mês anterior" só no
 seguinte e volta para `null` (hoje). A contagem de cada data vem de `contagemPorData` do
 mês visível, que conta um cliente uma vez por data mesmo quando 30 e 31 caem juntos.
 
-**A ordem é por dia do mês, não por data.** Arrastar em 5/11 grava `ordemPorDia['5']`, que
-é a mesma chave de 5/10. Por isso a nota do planejamento diz "A ordem vale para este dia em
-todos os meses": sem ela, o dono acharia que ajustou só uma data.
+**A ordem é uma só por cliente, para todos os dias (desde 30/11/2026).** Arrastar em 20/10
+muda o `ordemNaRota` do cliente, que vale em qualquer dia em que ele apareça, inclusive na rota
+de hoje. Por isso a nota do planejamento diz "O número de cada cliente vale para todos os dias
+da rota": sem ela, o dono acharia que ajustou só uma data. Até 30/11 a ordem era por dia do mês
+(`ordemPorDia['5']` valia para 5/10 e 5/11) e a nota dizia "A ordem vale para este dia em todos
+os meses"; isso deixou de valer.
+
+**"Não cabe mais número nesta posição. Libere números em outros clientes."** aparece quando
+`numerosDoArraste` devolve `null` (a conta passaria de 9999), e some no arraste seguinte. O `[]`
+de "nada muda" não avisa nada. **No dia do deploy ninguém tem número**, então todos aparecem no
+grupo sem número, pelo número do cliente; é esperado, e o dono numera aos poucos.
 
 **A grade de 7 colunas cabe em 375 px.** Cada célula tem `min-h-11` e nenhuma largura
 mínima; com o recuo da página e `gap-1.5`, sobram cerca de 44 px por coluna, o bastante para
@@ -937,7 +947,7 @@ visitado fica esmaecido só no texto — alça e botões continuam com contraste
 > item voltando ao lugar antes de ir ao destino. **Não foi observado ainda.** Se aparecer,
 > a correção é segurar a ordem na tela até o snapshot chegar — e não gravar duas vezes.
 
-— referente a src/pages/RotasPage.tsx, src/components/rotas/ e, em src/data/ClientesProvider.tsx, `marcarNaRota` e `reordenarRota`
+— referente a src/pages/RotasPage.tsx, src/components/rotas/ e, em src/data/ClientesProvider.tsx, `marcarNaRota` e `definirOrdensNaRota`
 
 ## src/pages/EquipePage.tsx
 
@@ -1490,20 +1500,19 @@ anterior.
 
 ## src/lib/rotas.ts
 
-Os dias e as ordens da rota são configurados por **dia do mês**, e seus fatos pertencem ao cliente: `diasDeVisita`,
-`rotaDesde`, `ordemPorDia`, `ordemDoDia` e as marcas de visita. Este módulo usa o tipo
+Os dias da rota são configurados por **dia do mês**, e a ordem é um número fixo por cliente
+(`ordemNaRota`, desde 30/11/2026). Os fatos pertencem ao cliente: `diasDeVisita`, `rotaDesde`,
+`ordemNaRota` e as marcas de visita. Este módulo usa o tipo
 estrutural `ClienteNaRota`, sem Firestore ou tela, e devolve alterações para quem grava.
 `montarDiasDeVisita` aceita apenas inteiros de 1 a 31 sem repetição e ordena uma cópia.
 
 **O planejamento mensal é por data civil, inclusive no mês seguinte.** `diaNaData` escolhe
-o menor dia configurado cuja `dataDaVisita` coincide com a data pedida; `rotaDaData` usa
-esse dia e sua chave em `ordemPorDia`. Se 30 e 31 caem juntos, o cliente entra uma vez,
-com dia 30; um cliente só do dia 31 continua com dia 31. `contagemPorData` também conta
-cada cliente uma única vez em cada data. `arrasteNaRotaDaData` usa o dia do próprio
-item no arrasto simples; sem precisão, também completa os dias coincidentes, como descrito abaixo.
+o menor dia configurado cuja `dataDaVisita` coincide com a data pedida; `rotaDaDataFixa` usa
+esse dia. Se 30 e 31 caem juntos, o cliente entra uma vez, com dia 30; um cliente só do dia 31
+continua com dia 31. `contagemPorData` também conta cada cliente uma única vez em cada data.
 
-- **Ordem inválida:** `ordemPorDia` não numérica ou não finita usa `BASE_SEM_ORDEM + numero`; `ordemDoDia.valor` inválido volta a ser solto, com a chave estável, para um documento ruim não quebrar Rotas.
-- **Índice inválido:** `de` e `para` precisam ser inteiros de 0 a `itens.length - 1`; fora disso, os arrastes devolvem `[]`, evitando escrita indevida por erro do handler.
+- **Ordem inválida:** a defesa contra `ordemPorDia` e `ordemDoDia` inválidos saiu com eles, em 30/11/2026. `ordemNaRota` não tem defesa equivalente: a regra só aceita inteiro de 1 a 9999, e o app só grava o que `numerosDoArraste` devolve.
+- **Índice inválido:** `de` e `para` precisam ser inteiros de 0 a `bloco.length - 1`; fora disso, `numerosDoArraste` devolve `[]`, evitando escrita indevida por erro do handler.
 - **Visita futura:** `visitadoAte` ignora `ultimoVisitado > hoje` em `estadoNaRota`, `marcarVisitado` e `desmarcar`, para o relógio adiantado não esconder o cliente nem levar a data futura para `visitadoAnterior`.
 - **Limitação aceita:** Ausente → Visitado → Desmarcar perde a marca de Ausente; ela é informativa e sua perda não altera pendência nem rota, então o modelo de desfazer de um nível permanece.
 
@@ -1519,7 +1528,7 @@ uma alteração vazia quando `ultimoVisitado === hoje`. Isso impede a combinaç�
 "visitado e ausente hoje" e preserva a visita, que `desmarcar` desfaz em um nível.
 
 **`rotaDesde` só corta agendas da pendência de hoje (`estadoNaRota`), não o planejamento.**
-`rotaDaData` e `contagemPorData` mostram a rota configurada mesmo antes de `rotaDesde`.
+`rotaDaDataFixa` e `contagemPorData` mostram a rota configurada mesmo antes de `rotaDesde`.
 Colocar um cliente no dia 5 em 10 de
 outubro não cria uma pendência de 5 de outubro. A data igual a `rotaDesde` conta.
 Datas são strings civis `'YYYY-MM-DD'`, comparadas como strings; não há hora na rota.
@@ -1531,7 +1540,7 @@ configurado entre os candidatos.** O dia da data é também o menor dos candidat
 quando está configurado, porque os demais foram limitados para baixo. Assim, em
 28/02/2027, `[29, 31]` e `[31, 29]` usam 29; `[28, 31]` usa 28. Um dia 31 sozinho
 continua usando 31. O desempate nunca inventa um dia fora de `diasDeVisita` e não
-depende da ordem dos dias ou dos meses percorridos, preservando a chave de `ordemPorDia`.
+depende da ordem dos dias ou dos meses percorridos.
 
 **A próxima cobrança põe o cliente na rota daquela data (E7, pedido do dono em 30/10).**
 `proximaCobranca` é uma data civil opcional. Em `agendaRecente` ela é candidata **sem dia**
@@ -1542,98 +1551,58 @@ cliente, e a data passada vira atraso. Exemplo, hoje 12/10: dias `[5]` visitado 
 cobrança em 12/10 dá pendente sem dia; dias `[5]` sem visita e cobrança em 05/10 dá atrasado
 desde 05/10 com dia 5; um cliente só com cobrança em 13/10 fica fora até amanhã.
 
-- **Ordem na rota de hoje:** sem dia do mês não há `ordemPorDia`. A chave é a `ordemDoDia` de
-  hoje quando existe **e é menor que `BASE_ATRASADO`**; senão, `BASE_SEM_ORDEM + numero`. O teto
-  não é enfeite: um atrasado arrastado de manhã grava, por exemplo, `ordemDoDia.valor =
-  1_000_000_005`; se no mesmo dia ganha `proximaCobranca = hoje`, deixa de ser atrasado, mas
-  com essa chave seria o início do bloco de atrasados. Com o teto, o cliente 7 volta a 1 000 007.
-- **Arraste:** `arrasteNaRotaDeHoje` grava `tipo: 'hoje'` para o atrasado **e para quem não tem
-  `diaAgendado`** — nunca `ordemPorDia` com dia nulo. O encaixe dele é o do cliente do dia
-  (`chaveDoDiaEntre`, com o teto): solto sobre o primeiro atrasado depois de um 999 999 500,
-  grava 999 999 750 e fica antes do bloco. No rebalanceamento ele recebe `PASSO * (i + 1)` como
-  ordem de hoje, e os dias a completar ignoram o `null`. A ordem vale só hoje.
-- **Calendário de outra data:** `rotaDaData` e `arrasteNaRotaDaData` não mudam (só dias de
-  visita). `cobrancasDaData(clientes, data)` lista à parte os não arquivados com
-  `proximaCobranca === data` e sem dia de visita nessa data, por número; a tela mostra essa
-  lista sem alça, porque não há ordem por data para gravar. `contagemPorData` conta a cobrança
+- **Ordem na rota de hoje:** o cliente de cobrança entra no bloco do dia, ou no dos atrasados
+  se a cobrança já passou, e é ordenado como os outros, por `compararPorOrdemNaRota`. A chave
+  pela `ordemDoDia`, com o teto em `BASE_ATRASADO`, saiu em 30/11/2026.
+- **Arraste:** como os outros, ele ganha `ordemNaRota` por `numerosDoArraste`, que vale em todos
+  os dias. A `ordemDoDia` temporária, que só valia hoje, deixou de ser gravada.
+- **Calendário de outra data:** `rotaDaDataFixa` traz só dias de visita.
+  `cobrancasDaDataFixa(clientes, data)` lista à parte os não arquivados com
+  `proximaCobranca === data` e sem dia de visita nessa data, na ordem de
+  `compararPorOrdemNaRota`; a tela mostra essa lista sem alça. `contagemPorData` conta a cobrança
   na data dela, com o cliente uma vez só por data.
 - **Para a tela:** `estado.diaAgendado === null` é o que identifica o cliente de cobrança na
   rota de hoje. Compare com `=== null`: no calendário `estado` é `undefined`, e `== null`
   poria a etiqueta de cobrança em todo item.
 
-**A ordem não é recalculada por endereço ou nome.** No dia agendado, a chave vem de
-`ordemPorDia[String(dia)]`; sem ela, vem de `BASE_SEM_ORDEM + numero`, usando o número
-fixo da planilha. Atrasados sem ordem temporária usam a chave estável descrita abaixo.
-Arrastar um atrasado produz `ordemDoDia = { data: hoje, valor }`, que só vale naquela
-data; arrastar alguém do dia altera a ordem daquele dia do mês.
+**A ordem é fixa por número (decisão do Victor em 30/11/2026).** `compararPorOrdemNaRota` põe
+primeiro os clientes sem `ordemNaRota`, pelo `numero`, e depois os numerados, pelo número na
+rota e, no empate, pelo `numero`. A ordem não é recalculada por endereço ou nome. `rotaDeHojeFixa`
+separa dois blocos por `estado.atrasado`, os do dia e depois os atrasados, ordena cada um assim e
+devolve `inicioDosAtrasados` (-1 sem atrasado). `rotaDaDataFixa` e `cobrancasDaDataFixa` usam a
+mesma ordem. As funções não modificam as listas nem os clientes recebidos.
 
-**A chave do atrasado solto é estável (decisão de 15/10, revoga o "bloco intransponível"
-do B1 para atrasados).** Solto é o atrasado sem `ordemDoDia` válida com `data === hoje`.
-Sua chave é `BASE_ATRASADO + diferencaEmDias('2000-01-01', agendadoPara) * ESPACO_POR_DIA
-+ numero` (`BASE_ATRASADO = 1_000_000_000`, `ESPACO_POR_DIA = 100_000`) e depende só dele:
-fica acima de qualquer chave de cliente do dia, ordena do mais antigo para o mais novo e
-depois por número, e não muda quando outro atrasado ganha posição. No B1 (13/10) a chave era
-`maior + PASSO * (i + 1)`, que dependia das outras chaves e da posição; fixar um solto mexia
-nos outros, por isso o arraste dentro do bloco devolvia `[]` — e no iPhone o item voltava ao
-lugar ao soltar (achado de 15/10). Agora **todo arraste de atrasado é uma escrita `tipo:
-'hoje'`** com `chaveEntre` das chaves vizinhas como a lista as mostra, soltos inclusive. Um
-`numero` acima de 99 999 invadiria a faixa do dia seguinte e só embaralharia a ordem padrão.
+**O arraste muda o número: `numerosDoArraste(bloco, de, para, todos)`.** `bloco` é o bloco
+visível, já ordenado; `todos` entra porque o número é único entre todos os não arquivados
+(arquivado não ocupa número, como na unicidade do `numero`).
 
-**O bloco começa no primeiro item com `chave >= BASE_ATRASADO`** — `inicioDoBlocoDeAtrasados`,
-a mesma função que a tela usa para o separador. **Cliente do dia não desce para dentro do
-bloco:** se o destino fica no bloco ou depois, ele é encaixado logo antes desse item, com
-`chaveEntre(anterior, Math.min(chave desse item, BASE_ATRASADO))`. A chave dele vai para
-`ordemPorDia` e vale nos meses seguintes, então não pode herdar um valor da faixa dos
-atrasados. **O teto em `BASE_ATRASADO` não é enfeite:** a média pura com a chave do solto
-(≈ 1,98 bilhão em 2026) cai dentro da faixa no segundo encaixe seguido (989 150 005, depois
-1 483 225 006) e, a partir de 19/05/2027, já no primeiro. **O teto vale também no fim da
-lista, sem vizinho depois** (`chaveDoDiaEntre`): se `anterior + PASSO` alcançaria a faixa, a
-chave vira a média entre `anterior` e `BASE_ATRASADO`. Sem isso, depois de um último cliente
-do dia com 999 999 500 o seguinte gravaria 1 000 000 500, passaria a ser o início do bloco e
-o arraste seguinte para depois dele devolveria `[]`. **O arraste do calendário passa pelo
-mesmo teto** (`reordenar`, usada por `arrasteNaRotaDaData`): ele grava a mesma `ordemPorDia`,
-e um 1 000 000 046 gravado em 05/11 faria o cliente marcar o início do bloco na rota de hoje.
-Se o encaixe devolve o item à
-posição original, o arraste retorna `[]` antes de calcular a chave: regravar sem mover
-alteraria sua posição nos meses seguintes em relação aos clientes do mesmo dia que não
-aparecem hoje.
+- Ninguém é solto no meio do grupo sem número: um numerado solto ali vai para a primeira
+  posição numerada (sem nenhuma, o fim do bloco), e um sem número solto ali devolve `[]`. Se o
+  encaixe devolve o item ao lugar de origem, também `[]`.
+- Com inteiro livre estritamente entre o vizinho numerado de cima (ou 0) e o de baixo (ou
+  infinito), o arrastado fica com o menor. O número atual do próprio arrastado conta como livre.
+- Sem inteiro livre, o arrastado fica com `anterior + 1`, e quem ocupa `anterior + 1`,
+  `anterior + 2`… em sequência, em todos os clientes e não só no bloco, sobe um número até o
+  primeiro buraco. Exemplo: 25, 26, 27, 28, 30, e o arrastado vai para depois do 25: ele vira 26,
+  e os de 26, 27 e 28 viram 27, 28 e 29. Dois clientes no mesmo número sobem juntos.
+- Se a conta passaria de 9999, devolve `null`, e a tela avisa. `[]` quer dizer "nada muda".
+- **Num bloco só de sem número, quem vai para o fim ganha número.** O fim do bloco conta como a
+  primeira posição numerada: no dia do deploy, arrastar alguém para o fim da rota dá a ele o menor
+  número livre (1, se ninguém tiver). É o que deixa o cliente onde ele foi solto.
+- **Limitação aceita:** com dois vizinhos no mesmo número (repetido), soltar entre eles dá
+  `anterior + 1`, e o arrastado fica depois dos dois, não entre eles. Repetido só nasce de dois
+  aparelhos offline, e a tela avisa (tarefa O4).
 
-**Ordem fracionária evita regravar os vizinhos.** Um arraste devolve uma alteração:
-a média das chaves dos novos vizinhos, ou um `PASSO` antes/depois na borda. Se a média
-não fica estritamente entre os vizinhos, acabou a precisão numérica: só então a lista
-é rebalanceada na ordem nova com `PASSO * (i + 1)`. Na rota de hoje, cada item
-rebalanceado mantém seu destino: ordem por dia para os do dia, temporária para os
-atrasados, incluindo os soltos, e para os de cobrança. Posição sem mudança não produz escrita. As funções
-não modificam as listas nem os clientes recebidos.
+`erroDaOrdemNaRota`, `sugestaoDeOrdemNaRota` e `numerosRepetidos` também ignoram os arquivados.
+Em `erroDaOrdemNaRota`, vazio é "sem número" e não dá erro.
 
-**O rebalanceamento de hoje leva o dia inteiro (C3).** `arrasteNaRotaDeHoje` recebe
-`todos`, além dos itens de hoje. Sem precisão, primeiro rebalanceia a lista de hoje
-na ordem já ajustada pelo encaixe do cliente do dia. Para cada `diaAgendado` dos clientes do dia nessa lista,
-acrescenta os clientes de `rotaDoDia(todos, dia)` que ainda não receberam uma
-reordenação para **esse dia**, na ordem atual deles, com `PASSO * (n + j + 1)`: `n` é
-o tamanho da lista de hoje e `j` recomeça em zero em cada dia. Isso inclui clientes com
-`rotaDesde` futura e clientes presentes hoje sob outro dia agendado — um cliente com
-dias 30 e 31 pode precisar das duas reordenações quando ambos caem em 30 de novembro.
-O filtro é por cliente **e dia**, para não deixar a ordem do outro dia na escala
-antiga, embaralhando os meses seguintes. Arraste simples continua devolvendo uma
-alteração.
-
-**O rebalanceamento por data também completa as chaves escondidas.**
-`arrasteNaRotaDaData(itens, de, para, data, todos)` recusa data inválida com `ehDataCivil`
-e devolve `[]`. Com precisão, continua gerando só uma reordenação. Sem precisão, primeiro
-rebalanceia a lista da data na ordem nova, com o dia de cada item e `PASSO * (i + 1)`.
-Depois considera todos os dias de `diasDeVisita` dos clientes em `todos` cuja
-`dataDaVisita(ano, mes, dia)` coincide com `data`, inclusive os dias sem item próprio.
-Para cada dia, acrescenta os clientes de `rotaDoDia(todos, dia)` ainda não reordenados
-**naquele dia**, na ordem atual deles, com `PASSO * (n + j + 1)`: `n` é o tamanho da
-lista da data e `j` recomeça em zero em cada dia. Assim, uma chave 31 escondida pelo
-dia 30 em novembro também passa para a escala nova; em 30 de outubro ela não é tocada.
-
-**Limitação aceita no rebalanceamento por data:** no fim de um mês curto, se a precisão
-acabar, a posição de um cliente no outro dia que cai na mesma data vai para o fim daquele
-dia. É raro: exige precisão esgotada, fim de mês curto e cliente com dois desses dias.
-Não há perda de dado e um arraste corrige a posição. Preservá-la exigiria ancorar cada
-chave escondida ao vizinho visível; essa alternativa foi rejeitada por complexidade.
+**O que deixou de valer em 30/11/2026:** `ordemPorDia` (ordem por dia do mês), `ordemDoDia`
+(ordem temporária de hoje), as chaves com `PASSO`, `BASE_SEM_ORDEM`, `BASE_ATRASADO` e
+`ESPACO_POR_DIA`, o teto que impedia um cliente do dia de cair na faixa dos atrasados, a média
+entre chaves vizinhas, os rebalanceamentos de hoje (C3) e por data e a limitação do fim de mês
+curto. `rotaDeHoje`, `rotaDaData`, `cobrancasDaData`, `rotaDoDia`, `chaveEntre`,
+`inicioDoBlocoDeAtrasados`, `arrasteNaRotaDeHoje`, `arrasteNaRotaDaData` e `Reordenacao` foram
+apagados. O histórico dessas decisões (B1, B5.1, C1 a C3) está no git.
 
 **Quem grava deve aplicar o retorno inteiro.** `AlteracaoDeVisita` vira um único
 `updateDoc` no cliente: os campos de `definir` e os de `remover` convertidos em
@@ -1641,12 +1610,8 @@ chave escondida ao vizinho visível; essa alternativa foi rejeitada por complexi
 `ultimaMarcaEm` ou `visitadoAnterior` sem `ultimoVisitado`, estados recusados pela regra;
 offline, essa recusa só chega horas depois.
 
-O `Reordenacao[]` de um rebalanceamento deve ir em um único `writeBatch`, incluindo
-todas as entradas de um cliente quando houver dias diferentes. Aplicar só parte do
-retorno deixa a rota com chaves de escalas diferentes e embaralha a ordem.
-`ordemDoDia` deve ser gravado como o objeto inteiro `{ data, valor }`, nunca montado
-campo a campo por updates separados ou apenas por `FieldPath` em `valor`: a regra
-exige exatamente as duas chaves juntas, e a data precisa acompanhar a posição.
+O `NumeroNaRota[]` de um arraste deve ir em um único `writeBatch` (`definirOrdensNaRota`).
+Aplicar só parte do retorno deixa dois clientes com o mesmo número e a ordem trocada.
 
 — referente a src/lib/rotas.ts e src/lib/rotas.test.ts
 
