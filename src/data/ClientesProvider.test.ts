@@ -310,39 +310,52 @@ describe('marcarNaRota', () => {
 
 describe('definirOrdensNaRota', () => {
   const carimbos = { atualizadoEm: 'carimbo-do-servidor', atualizadoPor: 'aparelho' }
+  const apagado = 'remover-campo'
+  const n = (
+    clienteId: string, ordemNaRota: number | null, subOrdemNaRota: number | null = null, desempateNaRota: number | null = null,
+  ) => ({ clienteId, ordemNaRota, subOrdemNaRota, desempateNaRota })
 
-  it('grava os números de um arraste num lote só, no documento de cada cliente', () => {
-    contexto().definirOrdensNaRota([{ clienteId: 'ana', ordemNaRota: 26 }, { clienteId: 'bia', ordemNaRota: 27 }])
+  it('grava os três campos de cada cliente de um arraste num lote só, no documento de cada um', () => {
+    contexto().definirOrdensNaRota([n('ana', 26), n('bia', 27, 2, 1)])
     expect(doc).toHaveBeenNthCalledWith(1, {}, 'businesses', 'loja-treino', 'clients', 'ana')
     expect(doc).toHaveBeenNthCalledWith(2, {}, 'businesses', 'loja-treino', 'clients', 'bia')
     expect(simulado.writeBatch).toHaveBeenCalledTimes(1)
     expect(simulado.lote.update.mock.calls).toEqual([
-      ['referencia', { ordemNaRota: 26, ...carimbos }],
-      ['referencia', { ordemNaRota: 27, ...carimbos }],
+      ['referencia', { ordemNaRota: 26, subOrdemNaRota: apagado, desempateNaRota: apagado, ...carimbos }],
+      ['referencia', { ordemNaRota: 27, subOrdemNaRota: 2, desempateNaRota: 1, ...carimbos }],
     ])
     expect(simulado.lote.commit).toHaveBeenCalledTimes(1)
     expect(simulado.updateDoc).not.toHaveBeenCalled()
   })
 
   it('um número só também vai em lote, com os carimbos', () => {
-    contexto().definirOrdensNaRota([{ clienteId: 'ana', ordemNaRota: 11 }])
-    expect(simulado.lote.update.mock.calls).toEqual([['referencia', { ordemNaRota: 11, ...carimbos }]])
+    contexto().definirOrdensNaRota([n('ana', 11, 3)])
+    expect(simulado.lote.update.mock.calls).toEqual([
+      ['referencia', { ordemNaRota: 11, subOrdemNaRota: 3, desempateNaRota: apagado, ...carimbos }],
+    ])
     expect(simulado.lote.commit).toHaveBeenCalledTimes(1)
     expect(simulado.updateDoc).not.toHaveBeenCalled()
   })
 
-  it('null apaga o número com deleteField, em vez de gravar 0 ou null', () => {
-    contexto().definirOrdensNaRota([{ clienteId: 'ana', ordemNaRota: null }, { clienteId: 'bia', ordemNaRota: 1 }])
+  it('null apaga o campo com deleteField, em vez de gravar 0 ou null', () => {
+    contexto().definirOrdensNaRota([n('ana', null), n('bia', 1, null, 4)])
     expect(simulado.lote.update.mock.calls).toEqual([
-      ['referencia', { ordemNaRota: 'remover-campo', ...carimbos }],
-      ['referencia', { ordemNaRota: 1, ...carimbos }],
+      ['referencia', { ordemNaRota: apagado, subOrdemNaRota: apagado, desempateNaRota: apagado, ...carimbos }],
+      ['referencia', { ordemNaRota: 1, subOrdemNaRota: apagado, desempateNaRota: 4, ...carimbos }],
+    ])
+  })
+
+  it('sem ordemNaRota apaga os três, mesmo que venham subnúmero e desempate, porque a regra recusa os dois sozinhos', () => {
+    contexto().definirOrdensNaRota([n('ana', null, 3, 2)])
+    expect(simulado.lote.update.mock.calls).toEqual([
+      ['referencia', { ordemNaRota: apagado, subOrdemNaRota: apagado, desempateNaRota: apagado, ...carimbos }],
     ])
   })
 
   it('não escreve com lista vazia nem sem empresa', () => {
     contexto().definirOrdensNaRota([])
     simulado.businessId = null
-    contexto().definirOrdensNaRota([{ clienteId: 'ana', ordemNaRota: 3 }])
+    contexto().definirOrdensNaRota([n('ana', 3)])
     expect(simulado.writeBatch).not.toHaveBeenCalled()
     expect(simulado.lote.commit).not.toHaveBeenCalled()
     expect(simulado.updateDoc).not.toHaveBeenCalled()
@@ -352,7 +365,7 @@ describe('definirOrdensNaRota', () => {
     const causa = new Error('permission-denied')
     const erro = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     simulado.lote.commit.mockReturnValueOnce(Promise.reject(causa))
-    contexto().definirOrdensNaRota([{ clienteId: 'ana', ordemNaRota: 3 }])
+    contexto().definirOrdensNaRota([n('ana', 3)])
     expect(falhasEmpilhadas()).toEqual([])
     await Promise.resolve()
     await Promise.resolve()

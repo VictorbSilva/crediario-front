@@ -56,6 +56,10 @@ const FABI = cliente('fabi', 17, 'Fabi Arquivada', { diasDeVisita: [15], arquiva
 const GIL = cliente('gil', 18, 'Gil Prado', { diasDeVisita: [20], pendente: true })
 const TODOS = [ANA, BIA, CAIO, DAVI, EVA, FABI, GIL]
 
+function n(clienteId: string, ordemNaRota: number | null, subOrdemNaRota: number | null = null, desempateNaRota: number | null = null) {
+  return { clienteId, ordemNaRota, subOrdemNaRota, desempateNaRota }
+}
+
 function estado(clientes: Cliente[], extras: Partial<ClientesContextValue> = {}): ClientesContextValue {
   return {
     clientes, ativos: clientes, arquivados: [], carregando: false, erro: null, pendentes: 0,
@@ -378,7 +382,7 @@ describe('RotasPage — soltar um arraste', () => {
 
     soltar('hugo', 'caio')
 
-    expect(simulado.clientes.definirOrdensNaRota).toHaveBeenCalledExactlyOnceWith([{ clienteId: 'hugo', ordemNaRota: 11 }])
+    expect(simulado.clientes.definirOrdensNaRota).toHaveBeenCalledExactlyOnceWith([n('hugo', 11)])
   })
 
   it('sem buraco entre os vizinhos, empurra os seguintes, também os de outro dia, numa chamada só', () => {
@@ -390,9 +394,42 @@ describe('RotasPage — soltar um arraste', () => {
 
     soltar('hugo', 'caio')
 
+    expect(simulado.clientes.definirOrdensNaRota).toHaveBeenCalledExactlyOnceWith([n('hugo', 26), n('caio', 27), n('gil', 28)])
+  })
+
+  it('três com o 3: arrastar o último para cima do primeiro grava só o desempate, e os três continuam com 3', () => {
+    simulado.clientes = estado([{ ...ANA, ordemNaRota: 3 }, { ...CAIO, ordemNaRota: 3 }, { ...HUGO, ordemNaRota: 3 }])
+    montar()
+    expect(ordem()).toEqual(['Ana', 'Caio', 'Hugo'])
+
+    soltar('hugo', 'ana')
+
     expect(simulado.clientes.definirOrdensNaRota).toHaveBeenCalledExactlyOnceWith([
-      { clienteId: 'hugo', ordemNaRota: 26 }, { clienteId: 'caio', ordemNaRota: 27 }, { clienteId: 'gil', ordemNaRota: 28 },
+      n('hugo', 3, null, 1), n('ana', 3, null, 2), n('caio', 3, null, 3),
     ])
+  })
+
+  it('com o desempate gravado, a tela mostra os iguais nessa ordem, e não pelo número do cliente', () => {
+    simulado.clientes = estado([
+      { ...ANA, ordemNaRota: 3, desempateNaRota: 2 }, { ...CAIO, ordemNaRota: 3, desempateNaRota: 3 },
+      { ...HUGO, ordemNaRota: 3, desempateNaRota: 1 },
+    ])
+    montar()
+
+    expect(ordem()).toEqual(['Hugo', 'Ana', 'Caio'])
+  })
+
+  it('arrastar dentro do bairro 1 muda só o subnúmero', () => {
+    simulado.clientes = estado([
+      { ...ANA, ordemNaRota: 1, subOrdemNaRota: 1 }, { ...CAIO, ordemNaRota: 1, subOrdemNaRota: 2 },
+      { ...HUGO, ordemNaRota: 1, subOrdemNaRota: 3 },
+    ])
+    montar()
+    expect(ordem()).toEqual(['Ana', 'Caio', 'Hugo'])
+
+    soltar('hugo', 'caio')
+
+    expect(simulado.clientes.definirOrdensNaRota).toHaveBeenCalledExactlyOnceWith([n('hugo', 1, 2), n('caio', 1, 3)])
   })
 
   it('no dia do deploy ninguém tem número: levar alguém para o fim do bloco dá a ele o número 1', () => {
@@ -400,7 +437,7 @@ describe('RotasPage — soltar um arraste', () => {
 
     soltar('ana', 'caio')
 
-    expect(simulado.clientes.definirOrdensNaRota).toHaveBeenCalledExactlyOnceWith([{ clienteId: 'ana', ordemNaRota: 1 }])
+    expect(simulado.clientes.definirOrdensNaRota).toHaveBeenCalledExactlyOnceWith([n('ana', 1)])
   })
 
   it('sem número solto no meio dos sem número não grava nada', () => {
@@ -419,7 +456,7 @@ describe('RotasPage — soltar um arraste', () => {
 
     soltar('kai', 'davi')
 
-    expect(simulado.clientes.definirOrdensNaRota).toHaveBeenCalledExactlyOnceWith([{ clienteId: 'kai', ordemNaRota: 6 }])
+    expect(simulado.clientes.definirOrdensNaRota).toHaveBeenCalledExactlyOnceWith([n('kai', 6)])
   })
 
   it('soltar no outro bloco não grava nada, nos dois sentidos', () => {
@@ -442,7 +479,7 @@ describe('RotasPage — soltar um arraste', () => {
 
     soltar('gil', 'ana')
 
-    expect(simulado.clientes.definirOrdensNaRota).toHaveBeenCalledExactlyOnceWith([{ clienteId: 'gil', ordemNaRota: 11 }])
+    expect(simulado.clientes.definirOrdensNaRota).toHaveBeenCalledExactlyOnceWith([n('gil', 11)])
   })
 
   it('quando não cabe mais número, avisa e não grava; o arraste seguinte tira o aviso', () => {
@@ -520,20 +557,32 @@ describe('RotasPage — número de ordem no card (O4)', () => {
     expect(screen.getByRole('dialog', { name: 'Número na rota de Ana Lima' })).toBeTruthy()
     expect(campoDoDialogo().value).toBe('5')
     fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
-    expect(simulado.clientes.definirOrdensNaRota).toHaveBeenCalledExactlyOnceWith([{ clienteId: 'ana', ordemNaRota: 5 }])
+    expect(simulado.clientes.definirOrdensNaRota).toHaveBeenCalledExactlyOnceWith([n('ana', 5)])
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
-  it('o número em destaque abre o diálogo do próprio cliente; "Tirar o número" grava null', () => {
-    simulado.clientes = estado([ANA, { ...BIA, ordemNaRota: 4 }, CAIO])
+  it('o número em destaque abre o diálogo do próprio cliente; "Tirar o número" grava null nos três campos', () => {
+    simulado.clientes = estado([ANA, { ...BIA, ordemNaRota: 4, subOrdemNaRota: 2, desempateNaRota: 1 }, CAIO])
     montar()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Número de ordem 4 de Bia Souza. Trocar' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Número de ordem 4.2 de Bia Souza. Trocar' }))
 
     expect(screen.getByRole('dialog', { name: 'Número na rota de Bia Souza' })).toBeTruthy()
-    expect(campoDoDialogo().value).toBe('4')
+    expect(campoDoDialogo().value).toBe('4.2')
     fireEvent.click(screen.getByRole('button', { name: 'Tirar o número' }))
-    expect(simulado.clientes.definirOrdensNaRota).toHaveBeenCalledExactlyOnceWith([{ clienteId: 'bia', ordemNaRota: null }])
+    expect(simulado.clientes.definirOrdensNaRota).toHaveBeenCalledExactlyOnceWith([n('bia', null)])
+  })
+
+  it('o card mostra o subnúmero, e a rota vai 1, 1.1, 1.2, 1.10', () => {
+    const hugo = cliente('hugo', 19, 'Hugo Dias', { diasDeVisita: [15], ordemNaRota: 1 })
+    const lua = cliente('lua', 20, 'Lua Melo', { diasDeVisita: [15], ordemNaRota: 1, subOrdemNaRota: 1 })
+    simulado.clientes = estado([
+      { ...ANA, ordemNaRota: 1, subOrdemNaRota: 10 }, { ...CAIO, ordemNaRota: 1, subOrdemNaRota: 2 }, hugo, lua,
+    ])
+    montar()
+
+    expect(ordem()).toEqual(['Hugo', 'Lua', 'Caio', 'Ana'])
+    expect(within(item('Ana')).getByRole('button', { name: 'Número de ordem 1.10 de Ana Lima. Trocar' }).textContent).toBe('1.10')
   })
 
   it('o "x" fecha o balão sem gravar', () => {
@@ -546,18 +595,18 @@ describe('RotasPage — número de ordem no card (O4)', () => {
     expect(simulado.clientes.definirOrdensNaRota).not.toHaveBeenCalled()
   })
 
-  it('com a lista confiável não há aviso; com a parcial, o diálogo avisa e não sugere', () => {
+  it('com a lista confiável o balão sugere; com a parcial, não sugere, e nenhum dos dois avisa nada', () => {
     montar()
     fireEvent.click(screen.getByRole('button', { name: 'Dar número de ordem a Ana Lima' }))
-    expect(screen.queryByText(/não dá para conferir/)).toBeNull()
     expect(campoDoDialogo().value).toBe('1')
+    expect(screen.getByRole('dialog').querySelectorAll('p')).toHaveLength(0)
 
     cleanup()
     simulado.clientes = estado(TODOS, { confianca: 'parcial' })
     montar()
     fireEvent.click(screen.getByRole('button', { name: 'Dar número de ordem a Ana Lima' }))
-    expect(screen.getByText(/não dá para conferir se outro cliente já tem este número/)).toBeTruthy()
     expect(campoDoDialogo().value).toBe('')
+    expect(screen.getByRole('dialog').querySelectorAll('p')).toHaveLength(0)
   })
 
   it('o balão abre ancorado no botão tocado', () => {
@@ -571,47 +620,47 @@ describe('RotasPage — número de ordem no card (O4)', () => {
     expect([balao.style.top, balao.style.left]).toEqual(['148px', '56px'])
   })
 
-  it('o balão confere o número em todos os clientes, não só nos da rota de hoje', () => {
+  it('o número de outro cliente, mesmo de outro dia, salva sem erro: repetir é permitido', () => {
     simulado.clientes = estado([ANA, { ...GIL, ordemNaRota: 9 }])
     montar()
     fireEvent.click(screen.getByRole('button', { name: 'Dar número de ordem a Ana Lima' }))
 
     fireEvent.change(campoDoDialogo(), { target: { value: '9' } })
 
-    expect(screen.getByRole('alert').textContent).toBe('O número 9 já é de Gil Prado')
+    expect(screen.queryByRole('alert')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+    expect(simulado.clientes.definirOrdensNaRota).toHaveBeenCalledExactlyOnceWith([n('ana', 9)])
   })
 
-  it('quem divide o número com outro mostra "Número repetido"; arquivado não conta', () => {
+  it('quem divide o número com outro não ganha aviso nenhum', () => {
     simulado.clientes = estado([
       { ...ANA, ordemNaRota: 5 }, { ...CAIO, ordemNaRota: 5 }, { ...BIA, ordemNaRota: 6 },
       { ...FABI, ordemNaRota: 6 }, DAVI,
     ])
     montar()
 
-    expect(within(item('Ana')).getByText('Número repetido')).toBeTruthy()
-    expect(within(item('Caio')).getByText('Número repetido')).toBeTruthy()
-    expect(within(item('Bia')).queryByText('Número repetido')).toBeNull()
-    expect(within(item('Davi')).queryByText('Número repetido')).toBeNull()
+    expect(screen.queryByText('Número repetido')).toBeNull()
+    expect(within(item('Ana')).getByRole('button', { name: 'Número de ordem 5 de Ana Lima. Trocar' })).toBeTruthy()
+    expect(within(item('Caio')).getByRole('button', { name: 'Número de ordem 5 de Caio Reis. Trocar' })).toBeTruthy()
   })
 
-  it('no planejamento de outra data, o card também tem o botão e mostra o repetido', () => {
+  it('no planejamento de outra data, o card também tem o botão, sem aviso de repetido', () => {
     simulado.clientes = estado([{ ...ANA, ordemNaRota: 5 }, { ...GIL, ordemNaRota: 5 }, { ...CAIO, ordemNaRota: 6 }])
     montar()
     escolherDia(/^20 de outubro/)
 
     expect(ordem()).toEqual(['Ana', 'Gil'])
-    expect(within(item('Ana')).getByText('Número repetido')).toBeTruthy()
-    expect(within(item('Gil')).getByText('Número repetido')).toBeTruthy()
+    expect(screen.queryByText('Número repetido')).toBeNull()
     expect(within(item('Gil')).getByRole('button', { name: 'Número de ordem 5 de Gil Prado. Trocar' })).toBeTruthy()
   })
 
-  it('na lista de cobranças de outra data, o card também tem o botão e mostra o repetido', () => {
+  it('na lista de cobranças de outra data, o card também tem o botão, sem aviso de repetido', () => {
     simulado.clientes = estado([...TODOS, { ...JOAO, ordemNaRota: 3 }, { ...EVA, ordemNaRota: 3 }])
     montar()
     escolherDia(/^20 de outubro/)
 
     const cobrancas = screen.getByRole('list', { name: 'Cobranças marcadas' })
-    expect(within(cobrancas).getByText('Número repetido')).toBeTruthy()
+    expect(within(cobrancas).queryByText('Número repetido')).toBeNull()
     fireEvent.click(within(cobrancas).getByRole('button', { name: 'Número de ordem 3 de João Reis. Trocar' }))
 
     expect(screen.getByRole('dialog', { name: 'Número na rota de João Reis' })).toBeTruthy()

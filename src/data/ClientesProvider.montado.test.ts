@@ -165,11 +165,16 @@ describe('ClientesProvider montado — listener', () => {
     })
   })
 
-  it('lê a ordem na rota de quem tem, e quem não tem fica sem o campo', () => {
+  it('lê a ordem na rota, o subnúmero e o desempate de quem tem, e quem não tem fica sem os campos', () => {
     const { result } = montar()
-    emitir([{ id: 'caio', dados: { ...ANA.dados, numero: 14, nome: 'Caio', ordemNaRota: 7 } }, ANA])
+    emitir([
+      { id: 'caio', dados: { ...ANA.dados, numero: 14, nome: 'Caio', ordemNaRota: 7, subOrdemNaRota: 2, desempateNaRota: 3 } },
+      ANA,
+    ])
 
-    expect(result.current.clientes.map((c) => c.ordemNaRota)).toEqual([7, undefined])
+    expect(result.current.clientes.map((c) => [c.ordemNaRota, c.subOrdemNaRota, c.desempateNaRota])).toEqual([
+      [7, 2, 3], [undefined, undefined, undefined],
+    ])
   })
 
   it('lista só do cache num aparelho que nunca sincronizou não é confiável', () => {
@@ -341,7 +346,7 @@ describe('ClientesProvider montado — escritas', () => {
     result.current.editarCliente(ana, { ...entradaDoCliente(ana), nome: 'Ana Lima' })
     result.current.alternarArquivo(ana)
     result.current.marcarNaRota({ ...ana, diasDeVisita: [15] } as Cliente, 'ausente')
-    result.current.definirOrdensNaRota([{ clienteId: 'ana', ordemNaRota: 3 }])
+    result.current.definirOrdensNaRota([{ clienteId: 'ana', ordemNaRota: 3, subOrdemNaRota: null, desempateNaRota: null }])
 
     expect(simulado.setDoc).toHaveBeenCalledWith({ novoEm: { caminho: ['businesses', 'loja-principal', 'clients'] } }, expect.anything())
     const caminhos = (simulado.updateDoc.mock.calls as unknown as [unknown][]).map(([referencia]) => referencia)
@@ -356,7 +361,7 @@ describe('ClientesProvider montado — escritas', () => {
     result.current.criarCliente(novo())
     result.current.alternarArquivo(ana)
     result.current.marcarNaRota(ana, 'visitado')
-    result.current.definirOrdensNaRota([{ clienteId: 'ana', ordemNaRota: 3 }])
+    result.current.definirOrdensNaRota([{ clienteId: 'ana', ordemNaRota: 3, subOrdemNaRota: null, desempateNaRota: null }])
 
     expect(result.current.editarCliente(ana, entradaDoCliente(ana))).toBe(false)
     expect(simulado.setDoc).not.toHaveBeenCalled()
@@ -417,25 +422,40 @@ describe('ClientesProvider montado — rota', () => {
     simulado.lote.commit.mockRejectedValue(new Error('negado'))
     const { result } = montar()
 
-    result.current.definirOrdensNaRota([{ clienteId: 'ana', ordemNaRota: 26 }, { clienteId: 'bia', ordemNaRota: 27 }])
+    result.current.definirOrdensNaRota([
+      { clienteId: 'ana', ordemNaRota: 26, subOrdemNaRota: null, desempateNaRota: 2 },
+      { clienteId: 'bia', ordemNaRota: 27, subOrdemNaRota: 1, desempateNaRota: null },
+    ])
     await esvaziarFila()
 
     expect(simulado.updateDoc).not.toHaveBeenCalled()
     expect(simulado.lote.update.mock.calls).toEqual([
-      [{ caminho: ['businesses', 'loja-treino', 'clients', 'ana'] }, { ordemNaRota: 26, atualizadoEm: 'carimbo-do-servidor', atualizadoPor: 'aparelho' }],
-      [{ caminho: ['businesses', 'loja-treino', 'clients', 'bia'] }, { ordemNaRota: 27, atualizadoEm: 'carimbo-do-servidor', atualizadoPor: 'aparelho' }],
+      [
+        { caminho: ['businesses', 'loja-treino', 'clients', 'ana'] },
+        { ordemNaRota: 26, subOrdemNaRota: 'remover-campo', desempateNaRota: 2, atualizadoEm: 'carimbo-do-servidor', atualizadoPor: 'aparelho' },
+      ],
+      [
+        { caminho: ['businesses', 'loja-treino', 'clients', 'bia'] },
+        { ordemNaRota: 27, subOrdemNaRota: 1, desempateNaRota: 'remover-campo', atualizadoEm: 'carimbo-do-servidor', atualizadoPor: 'aparelho' },
+      ],
     ])
     expect(simulado.lote.commit).toHaveBeenCalledTimes(1)
     expect(result.current.falhas.map((f) => f.mensagem)).toEqual(['Não foi possível salvar a nova ordem da rota.'])
   })
 
-  it('número apagado vai como deleteField', () => {
+  it('número apagado apaga os três campos com deleteField', () => {
     const { result } = montar()
 
-    result.current.definirOrdensNaRota([{ clienteId: 'ana', ordemNaRota: null }])
+    result.current.definirOrdensNaRota([{ clienteId: 'ana', ordemNaRota: null, subOrdemNaRota: null, desempateNaRota: null }])
 
     expect(simulado.lote.update.mock.calls).toEqual([
-      [{ caminho: ['businesses', 'loja-treino', 'clients', 'ana'] }, { ordemNaRota: 'remover-campo', atualizadoEm: 'carimbo-do-servidor', atualizadoPor: 'aparelho' }],
+      [
+        { caminho: ['businesses', 'loja-treino', 'clients', 'ana'] },
+        {
+          ordemNaRota: 'remover-campo', subOrdemNaRota: 'remover-campo', desempateNaRota: 'remover-campo',
+          atualizadoEm: 'carimbo-do-servidor', atualizadoPor: 'aparelho',
+        },
+      ],
     ])
   })
 

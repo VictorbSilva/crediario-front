@@ -11,8 +11,16 @@ export type FalhaDeEscrita = {
 
 export type AcaoNaRota = 'visitado' | 'ausente' | 'desmarcar'
 
-/** `null` tira o número do cliente. */
-export type AlteracaoDeOrdemNaRota = { clienteId: string; ordemNaRota: number | null }
+/**
+ * Os três campos como devem ficar; `null` apaga o campo. `ordemNaRota` `null` tira o número e
+ * apaga os três, porque a regra recusa subnúmero e desempate sem `ordemNaRota`.
+ */
+export type AlteracaoDeOrdemNaRota = {
+  clienteId: string
+  ordemNaRota: number | null
+  subOrdemNaRota: number | null
+  desempateNaRota: number | null
+}
 
 export type ClientesContextValue = {
   clientes: Cliente[]
