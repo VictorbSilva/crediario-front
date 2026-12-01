@@ -194,6 +194,36 @@ pendência é derivada, não gravada. Oito campos entram em `camposConhecidos()`
 - `rotaDesde` — data civil.
 - `ordemPorDia` — mapa cujas chaves são as strings `'1'` a `'31'` e cujos valores são números.
 - `ordemDoDia` — mapa com **exatamente** as chaves `data` (data civil) e `valor` (número).
+- `encaixeNoDia` — acrescentado em 01/12/2026, fora dos oito de 13/10. Mapa com a chave
+  obrigatória `data` (data civil) e a opcional `depoisDe` (id de cliente, de 1 a 64 caracteres,
+  como em `ehIdentificador()`). Chave a mais, mapa sem `data`, `depoisDe` vazio, valor que não é
+  mapa e `null` são recusados. Pedido do dono em 01/12/2026: arrastar um cliente do bloco de
+  pendentes para o meio do bloco do dia. `data` é o dia em que o encaixe vale, e `depoisDe` é o
+  id do cliente logo acima de onde ele foi solto; sem `depoisDe`, ele vai para o topo do bloco do
+  dia. `ordemNaRota` não muda.
+
+  **Vale só na `data`, e o campo fica gravado depois dela sem ser lido.** Ninguém apaga o campo
+  no dia seguinte: o app o ignora quando `data` não é hoje, e o cliente cuja visita não foi
+  marcada volta para os pendentes. É o mesmo desenho do `ordemDoDia`, que também vale só num
+  dia. O campo é opcional e sai com `deleteField()`. A regra não confere se `depoisDe` aponta
+  para um cliente que existe: ela enxerga só o documento sendo escrito.
+
+  `is map` e `hasAll(['data'])` não têm teste que os guarde. Sem eles, string, lista, `null` e
+  mapa sem `data` continuam negados, porque `.keys()` fora de um mapa e `.data` num mapa sem a
+  chave dão erro, e erro em regra nega. É negar por acidente (ver o aviso de
+  `pertenceAEmpresa()`, acima), e nenhum teste distingue os dois casos. Verificado por mutação à
+  mão em 01/12/2026: sem `hasOnly`, cai `recusa encaixeNoDia com chave a mais`; sem
+  `ehDataCivil`, caem `com data '2026-13-01'` e `com data em número`; sem `ehIdentificador`,
+  caem `com depoisDe ''`, `com depoisDe de 65 caracteres` e `com depoisDe em número`; e exigir
+  `depoisDe` derruba os dois testes de aceite `só com data`. Os testes `aceita remover
+  encaixeNoDia com deleteField` e `aceita editar o nome de cliente gravado sem encaixeNoDia`
+  passam mesmo com a regra antiga, porque o documento sem o campo já era válido. Eles existem
+  para pegar quem um dia tornar o campo obrigatório. Testes em
+  `describe('clients — encaixe no dia')`.
+
+  > **AVISO**
+  > A regra é publicada à mão, e **antes** de qualquer código gravar o campo, pelo mesmo motivo
+  > dos outros campos de rota (aviso abaixo).
 - `ultimaMarca` (`'visitado'` ou `'ausente'`) e `ultimaMarcaEm` (data civil) — **os dois
   existem juntos ou nenhum**. Removê-los exige apagar os dois no mesmo update.
 - `ultimoVisitado` e `visitadoAnterior` — datas civis; `visitadoAnterior` só existe se
