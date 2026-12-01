@@ -16,6 +16,13 @@ const ANA: Cliente = {
   cadastradoEm: '2026-09-03', criadoEm: null, atualizadoEm: null, atualizadoPor: 'x', pendente: false,
 }
 
+// O retângulo do botão tocado é a âncora do balão. No jsdom ele sai zerado, então o teste o fixa.
+function comRetangulo(botao: HTMLElement): DOMRect {
+  const retangulo = { top: 300, bottom: 344, left: 56, right: 100, width: 44, height: 44 } as DOMRect
+  vi.spyOn(botao, 'getBoundingClientRect').mockReturnValue(retangulo)
+  return retangulo
+}
+
 function arrastavel(card: ReactElement) {
   return render(
     <MemoryRouter>
@@ -38,10 +45,11 @@ function fixa(card: ReactElement) {
 
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
 })
 
 describe('ParadaDaRota — número de ordem', () => {
-  it('sem número, mostra o "+" de 44 px logo depois da alça, e ele pede para numerar', () => {
+  it('sem número, mostra o "+" de 44 px logo depois da alça, e ele pede para numerar com a posição dele', () => {
     const aoNumerar = vi.fn()
     arrastavel(<ParadaDaRota cliente={ANA} aoNumerar={aoNumerar} />)
 
@@ -52,9 +60,10 @@ describe('ParadaDaRota — número de ordem', () => {
     expect(mais.className).toContain('min-w-11')
     expect(mais.className).not.toContain('touch-none')
 
+    const retangulo = comRetangulo(mais)
     fireEvent.click(mais)
 
-    expect(aoNumerar).toHaveBeenCalledExactlyOnceWith(ANA)
+    expect(aoNumerar).toHaveBeenCalledExactlyOnceWith(ANA, retangulo)
   })
 
   it('com número, mostra o número em destaque no lugar do "+", e ele também pede para numerar', () => {
@@ -67,9 +76,10 @@ describe('ParadaDaRota — número de ordem', () => {
     expect(botao.className).toContain('min-h-11')
     expect(screen.queryByRole('button', { name: /^Dar número de ordem/ })).toBeNull()
 
+    const retangulo = comRetangulo(botao)
     fireEvent.click(botao)
 
-    expect(aoNumerar).toHaveBeenCalledExactlyOnceWith(comNumero)
+    expect(aoNumerar).toHaveBeenCalledExactlyOnceWith(comNumero, retangulo)
   })
 
   it('na lista de cobranças, sem alça, o botão vem logo depois do espaço da alça', () => {
@@ -81,9 +91,10 @@ describe('ParadaDaRota — número de ordem', () => {
     const mais = within(li).getByRole('button', { name: 'Dar número de ordem a Ana Lima' })
     expect(mais.previousElementSibling?.getAttribute('aria-hidden')).toBe('true')
 
+    const retangulo = comRetangulo(mais)
     fireEvent.click(mais)
 
-    expect(aoNumerar).toHaveBeenCalledExactlyOnceWith(ANA)
+    expect(aoNumerar).toHaveBeenCalledExactlyOnceWith(ANA, retangulo)
   })
 
   it('sem quem numere, não há botão de número', () => {

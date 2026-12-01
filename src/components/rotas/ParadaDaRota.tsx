@@ -9,6 +9,7 @@ import { dataBonita } from '@/lib/data'
 import { enderecoDoCliente } from '@/lib/cliente'
 import type { EstadoNaRota } from '@/lib/rotas'
 import type { Cliente } from '@/types/cliente'
+import type { AncoraDoBalao } from './NumeroNaRota'
 
 type ParadaDaRotaProps = Readonly<{
   cliente: Cliente
@@ -17,8 +18,8 @@ type ParadaDaRotaProps = Readonly<{
   aoMarcar?: (cliente: Cliente, acao: AcaoNaRota) => void
   // No calendário de outra data não há `estado`: só isto diz que o cliente é de cobrança.
   cobrancaMarcada?: boolean
-  // Abre o diálogo do número de ordem; sem isto, o card não mostra o botão.
-  aoNumerar?: (cliente: Cliente) => void
+  // Abre o balão do número de ordem, ancorado no botão tocado; sem isto, o card não mostra o botão.
+  aoNumerar?: (cliente: Cliente, ancora: AncoraDoBalao) => void
   repetido?: boolean
 }>
 
@@ -38,7 +39,9 @@ const botaoBase =
   'inline-flex min-h-11 items-center justify-center rounded-lg px-4 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2'
 const botaoNeutro = `${botaoBase} border border-slate-200 bg-white text-slate-700 hover:bg-slate-50`
 
-function BotaoDoNumero({ cliente, aoNumerar }: Readonly<{ cliente: Cliente; aoNumerar: (cliente: Cliente) => void }>) {
+function BotaoDoNumero({
+  cliente, aoNumerar,
+}: Readonly<{ cliente: Cliente; aoNumerar: (cliente: Cliente, ancora: AncoraDoBalao) => void }>) {
   const numero = cliente.ordemNaRota
   const foco = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600'
 
@@ -46,7 +49,7 @@ function BotaoDoNumero({ cliente, aoNumerar }: Readonly<{ cliente: Cliente; aoNu
     return (
       <button
         type="button"
-        onClick={() => aoNumerar(cliente)}
+        onClick={(evento) => aoNumerar(cliente, evento.currentTarget.getBoundingClientRect())}
         aria-label={`Dar número de ordem a ${cliente.nome}`}
         className={`flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg border border-dashed border-slate-300 text-slate-500 hover:bg-slate-50 ${foco}`}
       >
@@ -57,7 +60,7 @@ function BotaoDoNumero({ cliente, aoNumerar }: Readonly<{ cliente: Cliente; aoNu
   return (
     <button
       type="button"
-      onClick={() => aoNumerar(cliente)}
+      onClick={(evento) => aoNumerar(cliente, evento.currentTarget.getBoundingClientRect())}
       aria-label={`Número de ordem ${numero} de ${cliente.nome}. Trocar`}
       className={`flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg bg-brand-50 px-2 text-base font-bold tabular-nums text-brand-700 hover:bg-brand-100 ${foco}`}
     >

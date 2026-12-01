@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { instalarDialogo } from '@/test/dialogo'
 import type { Cliente } from '@/types/cliente'
 import { NumeroNaRota } from './NumeroNaRota'
+import type { AncoraDoBalao } from './NumeroNaRota'
 
 function cliente(id: string, numero: number, nome: string, extras: Partial<Cliente> = {}): Cliente {
   return {
@@ -17,18 +18,28 @@ const MARIA = cliente('maria', 13, 'Maria Souza', { ordemNaRota: 7 })
 const BETO = cliente('beto', 14, 'Beto Reis', { ordemNaRota: 20 })
 const ZECA = cliente('zeca', 15, 'Zeca Arquivado', { ordemNaRota: 50, arquivado: true })
 const TODOS = [ANA, MARIA, BETO, ZECA]
+const NO_TOPO: AncoraDoBalao = { top: 100, bottom: 144, left: 20 }
 
 const AVISO = 'Este aparelho ainda não sincronizou a lista de clientes: não dá para conferir se outro cliente já tem este número.'
 
-function montar(alvo: Cliente, { clientes = TODOS, confiavel = true } = {}) {
+function montar(alvo: Cliente, { clientes = TODOS, confiavel = true, ancora = NO_TOPO } = {}) {
   const aoSalvar = vi.fn()
   const aoFechar = vi.fn()
-  render(<NumeroNaRota cliente={alvo} clientes={clientes} confiavel={confiavel} aoSalvar={aoSalvar} aoFechar={aoFechar} />)
+  render(
+    <NumeroNaRota
+      cliente={alvo} clientes={clientes} confiavel={confiavel} ancora={ancora}
+      aoSalvar={aoSalvar} aoFechar={aoFechar}
+    />,
+  )
   return { aoSalvar, aoFechar }
 }
 
+function balao(): HTMLDialogElement {
+  return screen.getByRole('dialog') as HTMLDialogElement
+}
+
 function campo(): HTMLInputElement {
-  return screen.getByLabelText(/Número de ordem/) as HTMLInputElement
+  return screen.getByLabelText('Número de ordem') as HTMLInputElement
 }
 
 function digitar(valor: string) {
@@ -49,16 +60,26 @@ beforeAll(() => {
 
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
 })
 
 describe('NumeroNaRota — abertura', () => {
-  it('cliente sem número abre com a sugestão: o maior dos não arquivados mais 1', () => {
+  it('abre como modal, com o nome do cliente no rótulo, a tela escurecida e o campo de até 4 dígitos', () => {
     montar(ANA)
 
-    expect(screen.getByRole('heading', { name: 'Número na rota' })).toBeTruthy()
-    expect(screen.getByText('Ana Lima')).toBeTruthy()
-    expect(campo().value).toBe('21')
+    expect(balao().open).toBe(true)
+    expect(screen.getByRole('dialog', { name: 'Número na rota de Ana Lima' })).toBe(balao())
+    expect(balao().className).toContain('backdrop:bg-slate-900/40')
     expect(campo().getAttribute('inputmode')).toBe('numeric')
+    expect(campo().maxLength).toBe(4)
+  })
+
+  it('cliente sem número abre com a sugestão, selecionada e com foco, e sem "Tirar o número"', () => {
+    montar(ANA)
+
+    expect(campo().value).toBe('21')
+    expect(document.activeElement).toBe(campo())
+    expect([campo().selectionStart, campo().selectionEnd]).toEqual([0, 2])
     expect(erro()).toBeNull()
     expect(screen.queryByRole('button', { name: 'Tirar o número' })).toBeNull()
     expect(screen.queryByText(AVISO)).toBeNull()
@@ -68,6 +89,7 @@ describe('NumeroNaRota — abertura', () => {
     montar(MARIA)
 
     expect(campo().value).toBe('7')
+    expect([campo().selectionStart, campo().selectionEnd]).toEqual([0, 1])
     expect(erro()).toBeNull()
     expect(screen.getByRole('button', { name: 'Tirar o número' })).toBeTruthy()
   })
@@ -78,15 +100,57 @@ describe('NumeroNaRota — abertura', () => {
     expect(campo().value).toBe('')
   })
 
-  it('com a lista sem sincronizar, avisa e não sugere; o número atual continua no campo', () => {
+  it('com a lista sem sincronizar, avisa abaixo do campo e não sugere; o número atual continua no campo', () => {
     montar(ANA, { confiavel: false })
-    expect(screen.getByText(AVISO)).toBeTruthy()
+    const aviso = screen.getByText(AVISO)
+    expect(aviso.className).toContain('text-warning')
+    expect(aviso.className).toContain('max-w-[15rem]')
     expect(campo().value).toBe('')
 
     cleanup()
     montar(MARIA, { confiavel: false })
     expect(screen.getByText(AVISO)).toBeTruthy()
     expect(campo().value).toBe('7')
+  })
+})
+
+describe('NumeroNaRota — posição', () => {
+  const TELA = { largura: 375, altura: 800 }
+
+  function abrirEm(ancora: AncoraDoBalao, tamanho = { width: 200, height: 60 }) {
+    vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(TELA.largura)
+    vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(TELA.altura)
+    vi.spyOn(HTMLDialogElement.prototype, 'getBoundingClientRect').mockReturnValue({ ...tamanho } as DOMRect)
+    montar(ANA, { ancora })
+    return { top: balao().style.top, left: balao().style.left }
+  }
+
+  it('botão na metade de cima: abre logo abaixo dele, alinhado à esquerda', () => {
+    expect(abrirEm({ top: 100, bottom: 144, left: 20 })).toEqual({ top: '148px', left: '20px' })
+  })
+
+  it('botão na metade de baixo: abre acima, para o teclado não cobrir', () => {
+    expect(abrirEm({ top: 600, bottom: 644, left: 20 })).toEqual({ top: '536px', left: '20px' })
+  })
+
+  it('o meio do botão decide: exatamente no meio da tela abre abaixo; um pixel depois, acima', () => {
+    expect(abrirEm({ top: 378, bottom: 422, left: 20 }).top).toBe('426px')
+    cleanup()
+    vi.restoreAllMocks()
+    expect(abrirEm({ top: 379, bottom: 423, left: 20 }).top).toBe('315px')
+  })
+
+  it('nunca a menos de 8 px da borda, na largura e na altura', () => {
+    expect(abrirEm({ top: 100, bottom: 144, left: 300 }).left).toBe('167px')
+    cleanup()
+    vi.restoreAllMocks()
+    expect(abrirEm({ top: 100, bottom: 144, left: 2 }).left).toBe('8px')
+    cleanup()
+    vi.restoreAllMocks()
+    expect(abrirEm({ top: 600, bottom: 644, left: 20 }, { width: 200, height: 700 }).top).toBe('8px')
+    cleanup()
+    vi.restoreAllMocks()
+    expect(abrirEm({ top: 100, bottom: 144, left: 20 }, { width: 200, height: 700 }).top).toBe('92px')
   })
 })
 
@@ -97,11 +161,16 @@ describe('NumeroNaRota — erros', () => {
     ['0', 'Entre 1 e 9999'],
     ['10000', 'Entre 1 e 9999'],
     ['7', 'O número 7 já é de Maria Souza'],
-  ])('%j mostra "%s" e não salva', (texto, mensagem) => {
+  ])('%j mostra "%s" abaixo do campo e não salva', (texto, mensagem) => {
     const { aoSalvar, aoFechar } = montar(ANA)
 
     digitar(texto)
     expect(erro()).toBe(mensagem)
+    const alerta = screen.getByRole('alert')
+    expect(alerta.className).toContain('text-danger')
+    expect(alerta.className).toContain('max-w-[15rem]')
+    expect(campo().getAttribute('aria-describedby')).toBe(alerta.id)
+    expect(campo().compareDocumentPosition(alerta) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     salvar()
 
     expect(aoSalvar).not.toHaveBeenCalled()
@@ -115,6 +184,7 @@ describe('NumeroNaRota — erros', () => {
     expect(erro()).toBeNull()
     digitar('7')
     expect(erro()).toBeNull()
+    expect(campo().getAttribute('aria-describedby')).toBeNull()
   })
 
   it('com a lista sem sincronizar, ainda recusa o número que este aparelho já conhece', () => {
@@ -134,6 +204,16 @@ describe('NumeroNaRota — gravação', () => {
     salvar()
 
     expect(aoSalvar).toHaveBeenCalledExactlyOnceWith([{ clienteId: 'ana', ordemNaRota: 12 }])
+    expect(aoFechar).toHaveBeenCalledTimes(1)
+  })
+
+  it('Enter, que envia o formulário, também salva', () => {
+    const { aoSalvar, aoFechar } = montar(ANA)
+
+    digitar('33')
+    fireEvent.submit(campo().form!)
+
+    expect(aoSalvar).toHaveBeenCalledExactlyOnceWith([{ clienteId: 'ana', ordemNaRota: 33 }])
     expect(aoFechar).toHaveBeenCalledTimes(1)
   })
 
@@ -184,12 +264,45 @@ describe('NumeroNaRota — gravação', () => {
     expect(semNumero.aoSalvar).not.toHaveBeenCalled()
     expect(semNumero.aoFechar).toHaveBeenCalledTimes(1)
   })
+})
 
-  it('Cancelar fecha sem gravar', () => {
+describe('NumeroNaRota — fechar', () => {
+  it('o "x" fecha sem gravar', () => {
     const { aoSalvar, aoFechar } = montar(MARIA)
 
     digitar('8')
-    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Fechar' }))
+
+    expect(aoSalvar).not.toHaveBeenCalled()
+    expect(aoFechar).toHaveBeenCalledTimes(1)
+  })
+
+  it('tocar fora do balão, no próprio <dialog>, fecha sem gravar', () => {
+    const { aoSalvar, aoFechar } = montar(MARIA)
+
+    digitar('8')
+    fireEvent.click(balao())
+
+    expect(aoSalvar).not.toHaveBeenCalled()
+    expect(aoFechar).toHaveBeenCalledTimes(1)
+  })
+
+  it('tocar dentro do balão não fecha', () => {
+    const { aoFechar } = montar(MARIA, { confiavel: false })
+
+    fireEvent.click(campo())
+    fireEvent.click(screen.getByText(AVISO))
+    fireEvent.click(balao().firstElementChild!)
+
+    expect(aoFechar).not.toHaveBeenCalled()
+  })
+
+  it('Esc, que o navegador transforma no fechamento do <dialog>, fecha sem gravar', () => {
+    const { aoSalvar, aoFechar } = montar(MARIA)
+
+    act(() => {
+      balao().close()
+    })
 
     expect(aoSalvar).not.toHaveBeenCalled()
     expect(aoFechar).toHaveBeenCalledTimes(1)

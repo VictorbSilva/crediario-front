@@ -510,18 +510,18 @@ describe('RotasPage — número de ordem no card (O4)', () => {
     return screen.getByRole('textbox', { name: /^Número de ordem/ }) as HTMLInputElement
   }
 
-  it('o "+" abre o diálogo com a sugestão; salvar grava pelo provider e fecha', () => {
+  it('o "+" abre o balão com a sugestão; salvar grava pelo provider e fecha', () => {
     simulado.clientes = estado([ANA, { ...BIA, ordemNaRota: 4 }, CAIO, DAVI])
     montar()
-    expect(screen.queryByRole('heading', { name: 'Número na rota' })).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'Dar número de ordem a Ana Lima' }))
 
-    expect(screen.getByRole('heading', { name: 'Número na rota' })).toBeTruthy()
+    expect(screen.getByRole('dialog', { name: 'Número na rota de Ana Lima' })).toBeTruthy()
     expect(campoDoDialogo().value).toBe('5')
     fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
     expect(simulado.clientes.definirOrdensNaRota).toHaveBeenCalledExactlyOnceWith([{ clienteId: 'ana', ordemNaRota: 5 }])
-    expect(screen.queryByRole('heading', { name: 'Número na rota' })).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('o número em destaque abre o diálogo do próprio cliente; "Tirar o número" grava null', () => {
@@ -530,19 +530,19 @@ describe('RotasPage — número de ordem no card (O4)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Número de ordem 4 de Bia Souza. Trocar' }))
 
-    expect(screen.getByText('Bia Souza', { selector: 'p' })).toBeTruthy()
+    expect(screen.getByRole('dialog', { name: 'Número na rota de Bia Souza' })).toBeTruthy()
     expect(campoDoDialogo().value).toBe('4')
     fireEvent.click(screen.getByRole('button', { name: 'Tirar o número' }))
     expect(simulado.clientes.definirOrdensNaRota).toHaveBeenCalledExactlyOnceWith([{ clienteId: 'bia', ordemNaRota: null }])
   })
 
-  it('Cancelar fecha o diálogo sem gravar', () => {
+  it('o "x" fecha o balão sem gravar', () => {
     montar()
 
     fireEvent.click(screen.getByRole('button', { name: 'Dar número de ordem a Caio Reis' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Fechar' }))
 
-    expect(screen.queryByRole('heading', { name: 'Número na rota' })).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
     expect(simulado.clientes.definirOrdensNaRota).not.toHaveBeenCalled()
   })
 
@@ -560,7 +560,18 @@ describe('RotasPage — número de ordem no card (O4)', () => {
     expect(campoDoDialogo().value).toBe('')
   })
 
-  it('o diálogo confere o número em todos os clientes, não só nos da rota de hoje', () => {
+  it('o balão abre ancorado no botão tocado', () => {
+    montar()
+    const mais = screen.getByRole('button', { name: 'Dar número de ordem a Caio Reis' })
+    vi.spyOn(mais, 'getBoundingClientRect').mockReturnValue({ top: 100, bottom: 144, left: 56 } as DOMRect)
+
+    fireEvent.click(mais)
+
+    const balao = screen.getByRole('dialog', { name: 'Número na rota de Caio Reis' })
+    expect([balao.style.top, balao.style.left]).toEqual(['148px', '56px'])
+  })
+
+  it('o balão confere o número em todos os clientes, não só nos da rota de hoje', () => {
     simulado.clientes = estado([ANA, { ...GIL, ordemNaRota: 9 }])
     montar()
     fireEvent.click(screen.getByRole('button', { name: 'Dar número de ordem a Ana Lima' }))
@@ -603,7 +614,7 @@ describe('RotasPage — número de ordem no card (O4)', () => {
     expect(within(cobrancas).getByText('Número repetido')).toBeTruthy()
     fireEvent.click(within(cobrancas).getByRole('button', { name: 'Número de ordem 3 de João Reis. Trocar' }))
 
-    expect(screen.getByText('João Reis', { selector: 'p' })).toBeTruthy()
+    expect(screen.getByRole('dialog', { name: 'Número na rota de João Reis' })).toBeTruthy()
     expect(campoDoDialogo().value).toBe('3')
   })
 })
