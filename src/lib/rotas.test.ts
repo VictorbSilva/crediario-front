@@ -1468,6 +1468,85 @@ describe('encaixe no dia', () => {
       expect(arrastar([pendente('P', 1, 9998), pendente('Q', 2, 9999)], 0, 1)).toStrictEqual({ numeros: null, encaixes: [] })
     })
 
+    describe('solto no separador: soltoNoFimDoDia', () => {
+      const noFim = (clientes: readonly ClienteNaRota[], de: number, para = -1) => {
+        const { itens, inicioDosAtrasados } = rota(clientes)
+        return rotas.arrasteNaRotaDeHoje(itens, inicioDosAtrasados, de, para, clientes, HOJE, true)
+      }
+
+      it.each([-1, 0, 5, 99])('pendente fica depois do último do bloco do dia, com qualquer para (%i)', (para) => {
+        const resultado = noFim(base, 4, para)
+        expect(resultado).toStrictEqual({ numeros: [], encaixes: [{ clienteId: 'Q', encaixeNoDia: em('C') }] })
+        const depois = rota(gravar(base, resultado))
+        expect(depois.itens.map((item) => item.cliente.id)).toEqual(['A', 'B', 'C', 'Q', 'P', 'R'])
+        expect(depois.inicioDosAtrasados).toBe(4)
+      })
+
+      it('o primeiro pendente também: muda de bloco sem mudar de índice', () => {
+        const resultado = noFim(base, 3)
+        expect(resultado).toStrictEqual({ numeros: [], encaixes: [{ clienteId: 'P', encaixeNoDia: em('C') }] })
+        expect(rota(gravar(base, resultado)).inicioDosAtrasados).toBe(4)
+      })
+
+      it('depois do último, mesmo que ele seja um encaixado', () => {
+        // A B C X | P Q R, com X preso a C.
+        const clientes = [...base, pendente('X', 7, 70, encaixe('C'))]
+        expect(noFim(clientes, 5)).toStrictEqual({ numeros: [], encaixes: [{ clienteId: 'Q', encaixeNoDia: em('X') }] })
+      })
+
+      it('sem cliente do dia, o pendente vai para o topo, sem depoisDe', () => {
+        const clientes = [pendente('P', 4, 40), pendente('Q', 5, 50)]
+        expect(noFim(clientes, 1)).toStrictEqual({ numeros: [], encaixes: [{ clienteId: 'Q', encaixeNoDia: { data: HOJE } }] })
+      })
+
+      it('encaixado vai para o fim do bloco do dia, e quem estava preso a ele herda o depoisDe antigo dele', () => {
+        // A X Y B C | P, com Y preso a X.
+        const clientes = [
+          deHoje('A', 1, 10), deHoje('B', 2, 20), deHoje('C', 3, 30),
+          pendente('X', 7, 70, encaixe('A')), pendente('Y', 8, 80, encaixe('X')), pendente('P', 4, 40),
+        ]
+        const resultado = noFim(clientes, 1)
+        expect(resultado).toStrictEqual({
+          numeros: [], encaixes: [{ clienteId: 'X', encaixeNoDia: em('C') }, { clienteId: 'Y', encaixeNoDia: em('A') }],
+        })
+        expect(ids(gravar(clientes, resultado))).toEqual(['A', 'Y', 'B', 'C', 'X', 'P'])
+      })
+
+      it('encaixado que já é o último do bloco do dia: nada muda', () => {
+        // A B X | P, com X preso a B.
+        const clientes = [deHoje('A', 1, 10), deHoje('B', 2, 20), pendente('X', 7, 70, encaixe('B')), pendente('P', 4, 40)]
+        expect(noFim(clientes, 2)).toStrictEqual(nada)
+      })
+
+      it('cliente do dia vai para a última posição entre os não encaixados, com os presos a ele', () => {
+        // A X B C | P, com X preso a A.
+        const clientes = [deHoje('A', 1, 10), deHoje('B', 2, 20), deHoje('C', 3, 30), pendente('X', 7, 70, encaixe('A')), pendente('P', 4, 40)]
+        const resultado = noFim(clientes, 0)
+        expect(resultado).toStrictEqual({ numeros: [n('A', 31)], encaixes: [] })
+        expect(ids(gravar(clientes, resultado))).toEqual(['B', 'C', 'A', 'X', 'P'])
+      })
+
+      it('cliente do dia que já é o último entre os não encaixados: nada muda, mesmo com um encaixado depois dele', () => {
+        // A B C X | P, com X preso a C.
+        const clientes = [deHoje('A', 1, 10), deHoje('B', 2, 20), deHoje('C', 3, 30), pendente('X', 7, 70, encaixe('C')), pendente('P', 4, 40)]
+        expect(noFim(clientes, 2)).toStrictEqual(nada)
+        expect(noFim(base, 2)).toStrictEqual(nada)
+      })
+
+      it('quando o número passaria de 9999, numeros é null', () => {
+        const clientes = [deHoje('A', 1, 9998), deHoje('B', 2, 9999), pendente('P', 4, 40)]
+        expect(noFim(clientes, 0)).toStrictEqual({ numeros: null, encaixes: [] })
+      })
+
+      it.each([-1, 6, 1.5, NaN])('de inválido (%s): nada muda', (de) => {
+        expect(noFim(base, de, 0)).toStrictEqual(nada)
+      })
+
+      it('sem o parâmetro, vale o para', () => {
+        expect(arrastar(base, 4, 1)).toStrictEqual({ numeros: [], encaixes: [{ clienteId: 'Q', encaixeNoDia: em('A') }] })
+      })
+    })
+
     describe('arraste sem efeito', () => {
       // A B C O | P, com O no fim do bloco do dia sem achar o depoisDe.
       const clientes = [deHoje('A', 1, 10), deHoje('B', 2, 20), deHoje('C', 3, 30), pendente('O', 7, 70, encaixe('SUMIDO')), pendente('P', 4, 40)]
