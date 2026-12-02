@@ -18,6 +18,9 @@ export type ClienteNaRota = {
   // o mesmo número completo, e o dono não o vê.
   subOrdemNaRota?: number
   desempateNaRota?: number
+  // Pendente posto no bloco do dia: vale só na `data`, logo depois do cliente `depoisDe` (sem ele,
+  // no topo). Em outro dia é ignorado (ver armadilhas.md, `encaixeNoDia`).
+  encaixeNoDia?: { data: string; depoisDe?: string }
 }
 
 export function dataDaVisita(ano: number, mes: number, dia: number): string {
@@ -164,23 +167,52 @@ export function formatarOrdemNaRota(cliente: ClienteNaRota): string {
   return cliente.subOrdemNaRota === undefined ? String(cliente.ordemNaRota) : `${cliente.ordemNaRota}.${cliente.subOrdemNaRota}`
 }
 
-export type ItemDaRotaFixa<C extends ClienteNaRota> = { cliente: C; estado: EstadoNaRota }
+export type ItemDaRotaFixa<C extends ClienteNaRota> = { cliente: C; estado: EstadoNaRota; encaixado: boolean }
 
+// O encaixado continua atrasado em `estado` (o card mostra "Visita pendente desde…"), mas fica no
+// bloco do dia, e `inicioDosAtrasados` o conta ali.
 export function rotaDeHojeFixa<C extends ClienteNaRota>(
   clientes: readonly C[], hoje: string,
 ): { itens: ItemDaRotaFixa<C>[]; inicioDosAtrasados: number } {
   const doDia: ItemDaRotaFixa<C>[] = []
+  const encaixados: ItemDaRotaFixa<C>[] = []
   const atrasados: ItemDaRotaFixa<C>[] = []
   for (const cliente of clientes) {
     const estado = estadoNaRota(cliente, hoje)
     if (estado.situacao === 'fora') continue
-    if (estado.atrasado) atrasados.push({ cliente, estado })
-    else doDia.push({ cliente, estado })
+    if (!estado.atrasado) doDia.push({ cliente, estado, encaixado: false })
+    else if (cliente.encaixeNoDia?.data === hoje) encaixados.push({ cliente, estado, encaixado: true })
+    else atrasados.push({ cliente, estado, encaixado: false })
   }
   const porOrdem = (a: ItemDaRotaFixa<C>, b: ItemDaRotaFixa<C>) => compararPorOrdemNaRota(a.cliente, b.cliente)
+
+  // Presos ao mesmo cliente seguem a ordem na rota entre si; a chave `undefined` é o topo.
+  const presos = new Map<string | undefined, ItemDaRotaFixa<C>[]>()
+  for (const item of encaixados.sort(porOrdem)) {
+    const depoisDe = item.cliente.encaixeNoDia?.depoisDe
+    presos.set(depoisDe, [...(presos.get(depoisDe) ?? []), item])
+  }
+  const blocoDoDia: ItemDaRotaFixa<C>[] = []
+  const colocados = new Set<ItemDaRotaFixa<C>>()
+  const colocarPresos = (depoisDe: string | undefined) => {
+    for (const item of presos.get(depoisDe) ?? []) {
+      blocoDoDia.push(item)
+      colocados.add(item)
+      colocarPresos(item.cliente.id)
+    }
+  }
+  colocarPresos(undefined)
+  for (const item of doDia.sort(porOrdem)) {
+    blocoDoDia.push(item)
+    colocarPresos(item.cliente.id)
+  }
+  // Quem não chega a um cliente do dia pela corrente de `depoisDe` (cliente arquivado, encaixe
+  // vencido, ciclo) vai para o fim do bloco do dia, pela ordem na rota.
+  blocoDoDia.push(...encaixados.filter((item) => !colocados.has(item)))
+
   return {
-    itens: [...doDia.sort(porOrdem), ...atrasados.sort(porOrdem)],
-    inicioDosAtrasados: atrasados.length > 0 ? doDia.length : -1,
+    itens: [...blocoDoDia, ...atrasados.sort(porOrdem)],
+    inicioDosAtrasados: atrasados.length > 0 ? blocoDoDia.length : -1,
   }
 }
 
@@ -374,6 +406,67 @@ export function numerosDoArraste(
   // Quem muda de número completo perde o desempate: ele só vale entre iguais.
   const arrastado = { clienteId: movido.id, ordemNaRota: destino.ordemNaRota, subOrdemNaRota: destino.subOrdemNaRota, desempateNaRota: null }
   return [arrastado, ...destino.empurrados]
+}
+
+/** `null` apaga o campo. Sem `depoisDe`, o encaixe é no topo do bloco do dia. */
+export type AlteracaoDeEncaixe = { clienteId: string; encaixeNoDia: { data: string; depoisDe?: string } | null }
+
+// Sem a chave quando não há `depoisDe`: o Firestore recusa campo `undefined`.
+function encaixeDeHoje(hoje: string, depoisDe: string | undefined): { data: string; depoisDe?: string } {
+  return depoisDe === undefined ? { data: hoje } : { data: hoje, depoisDe }
+}
+
+// `itens` e `inicioDosAtrasados` são o retorno de `rotaDeHojeFixa`; `de` e `para` são índices
+// nessa lista, como o dnd-kit dá: o item sai de `de` e fica em `para`. O lado de destino é o
+// bloco do dia quando `para < inicioDosAtrasados` (ou não há pendentes), senão o de pendentes.
+// O encaixe nunca muda número, e o número fixo do encaixado não conta no arraste dos clientes do
+// dia. `numeros` é `null` quando `numerosDoArraste` o devolve, para a tela avisar.
+export function arrasteNaRotaDeHoje(
+  itens: readonly ItemDaRotaFixa<ClienteNaRota>[], inicioDosAtrasados: number, de: number, para: number,
+  todos: readonly ClienteNaRota[], hoje: string,
+): { numeros: NumeroNaRota[] | null; encaixes: AlteracaoDeEncaixe[] } {
+  if (!indiceDeArrasteValido(de, itens.length) || !indiceDeArrasteValido(para, itens.length) || de === para) {
+    return { numeros: [], encaixes: [] }
+  }
+  const corte = inicioDosAtrasados === -1 ? itens.length : inicioDosAtrasados
+  const paraODia = para < corte
+  const movido = itens[de]
+  const nova = [...itens]
+  nova.splice(de, 1)
+  nova.splice(para, 0, movido)
+
+  // Quem estava preso ao arrastado fica onde está: passa ao `depoisDe` antigo dele.
+  const depoisDeAntigo = movido.cliente.encaixeNoDia?.depoisDe
+  const presosAoMovido: AlteracaoDeEncaixe[] = itens
+    .filter((item) => item.encaixado && item.cliente.id !== movido.cliente.id
+      && item.cliente.encaixeNoDia?.depoisDe === movido.cliente.id)
+    .map((item) => ({ clienteId: item.cliente.id, encaixeNoDia: encaixeDeHoje(hoje, depoisDeAntigo) }))
+
+  if (paraODia && (movido.encaixado || de >= corte)) {
+    const depoisDe = nova[para - 1]?.cliente.id
+    const encaixes: AlteracaoDeEncaixe[] = [{ clienteId: movido.cliente.id, encaixeNoDia: encaixeDeHoje(hoje, depoisDe) }]
+    // Dois presos ao mesmo cliente ficariam na ordem da rota, não na em que foram soltos.
+    const abaixo = nova[para + 1]
+    if (abaixo?.encaixado && abaixo.cliente.encaixeNoDia?.depoisDe === depoisDe) {
+      encaixes.push({ clienteId: abaixo.cliente.id, encaixeNoDia: encaixeDeHoje(hoje, movido.cliente.id) })
+    }
+    return { numeros: [], encaixes: movido.encaixado ? [...encaixes, ...presosAoMovido] : encaixes }
+  }
+  if (movido.encaixado) {
+    return { numeros: [], encaixes: [{ clienteId: movido.cliente.id, encaixeNoDia: null }, ...presosAoMovido] }
+  }
+  if (de >= corte) {
+    const pendentes = itens.slice(corte).map((item) => item.cliente)
+    return { numeros: numerosDoArraste(pendentes, de - corte, para - corte, todos), encaixes: [] }
+  }
+  // Do dia para os pendentes não tem efeito: o cliente continua sendo do dia.
+  if (!paraODia) return { numeros: [], encaixes: [] }
+  // Os encaixados saem do bloco, e os presos ao arrastado vão junto com ele pelo `depoisDe`.
+  const semEncaixados = (lista: readonly ItemDaRotaFixa<ClienteNaRota>[]) => lista.filter((item) => !item.encaixado)
+  const blocoDoDia = semEncaixados(itens.slice(0, corte)).map((item) => item.cliente)
+  const deSem = semEncaixados(itens.slice(0, de)).length
+  const paraSem = semEncaixados(nova.slice(0, para)).length
+  return { numeros: numerosDoArraste(blocoDoDia, deSem, paraSem, todos), encaixes: [] }
 }
 
 export type AlteracaoDeVisita = { definir: Record<string, string>; remover: string[] }

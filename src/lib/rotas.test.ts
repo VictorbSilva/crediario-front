@@ -612,7 +612,7 @@ describe('rotaDeHojeFixa', () => {
   it('cada item traz o estado de estadoNaRota e o cliente original', () => {
     const { itens } = rotas.rotaDeHojeFixa(clientes, hoje)
     for (const item of itens) {
-      expect(item).toEqual({ cliente: item.cliente, estado: rotas.estadoNaRota(item.cliente, hoje) })
+      expect(item).toEqual({ cliente: item.cliente, estado: rotas.estadoNaRota(item.cliente, hoje), encaixado: false })
       expect(clientes).toContain(item.cliente)
     }
   })
@@ -1121,6 +1121,380 @@ describe('numerosDoArraste', () => {
       arrastar(bloco, 2, 0, todos)
       expect(bloco).toEqual(antesDoBloco)
       expect(todos).toEqual(antesDeTodos)
+    })
+  })
+})
+
+describe('encaixe no dia', () => {
+  // Em 5/10, quem visita no dia 5 é do dia e quem visita no dia 3 está pendente desde 3/10.
+  const HOJE = '2026-10-05'
+  const ONTEM = '2026-10-04'
+  const deHoje = (id: string, numero: number, ordemNaRota?: number, campos: CamposDeTeste = {}) =>
+    fixo(id, numero, ordemNaRota, campos)
+  const pendente = (id: string, numero: number, ordemNaRota?: number, campos: CamposDeTeste = {}) =>
+    fixo(id, numero, ordemNaRota, { diasDeVisita: [3], ...campos })
+  const em = (depoisDe?: string, data = HOJE) => (depoisDe === undefined ? { data } : { data, depoisDe })
+  const encaixe = (depoisDe?: string, data = HOJE): CamposDeTeste => ({ encaixeNoDia: em(depoisDe, data) })
+  const rota = (clientes: readonly ClienteNaRota[]) => rotas.rotaDeHojeFixa(clientes, HOJE)
+  const ids = (clientes: readonly ClienteNaRota[]) => rota(clientes).itens.map((item) => item.cliente.id)
+
+  describe('rotaDeHojeFixa', () => {
+    const base = [deHoje('A', 1, 10), deHoje('B', 2, 20), deHoje('C', 3, 30), pendente('Q', 5), pendente('R', 6, 60)]
+
+    it('põe o encaixado logo depois do cliente do depoisDe e o conta no bloco do dia', () => {
+      const p = pendente('P', 4, 40, encaixe('B'))
+      const { itens, inicioDosAtrasados } = rota([...base, p])
+      expect(itens.map((item) => [item.cliente.id, item.encaixado])).toEqual([
+        ['A', false], ['B', false], ['P', true], ['C', false], ['Q', false], ['R', false],
+      ])
+      expect(inicioDosAtrasados).toBe(4)
+      // O estado não muda: o card continua mostrando "Visita pendente desde…".
+      expect(itens[2]).toEqual({ cliente: p, estado: rotas.estadoNaRota(p, HOJE), encaixado: true })
+      expect(itens[2].estado).toMatchObject({ situacao: 'pendente', atrasado: true })
+      expect(itens[2].cliente).toBe(p)
+    })
+
+    it('sem depoisDe vai para o topo do bloco do dia, antes dos sem número', () => {
+      expect(ids([deHoje('S', 9), ...base, pendente('P', 4, 40, encaixe())])).toEqual(['P', 'S', 'A', 'B', 'C', 'Q', 'R'])
+    })
+
+    it('o depoisDe pode ser outro encaixado, com a entrada em qualquer ordem', () => {
+      const clientes = [
+        ...base, pendente('P', 4, 80, encaixe('A')), pendente('O', 7, 70, encaixe('P')), pendente('N', 8, 40, encaixe('O')),
+      ]
+      expect(ids(clientes)).toEqual(['A', 'P', 'O', 'N', 'B', 'C', 'Q', 'R'])
+      expect(ids([...clientes].reverse())).toEqual(['A', 'P', 'O', 'N', 'B', 'C', 'Q', 'R'])
+    })
+
+    it('dois presos ao mesmo cliente seguem compararPorOrdemNaRota, cada um com os seus presos logo depois', () => {
+      const clientes = [
+        ...base, pendente('P', 4, 50, encaixe('A')), pendente('O', 7, 7, encaixe('A')), pendente('N', 8, 1, encaixe('O')),
+      ]
+      expect(ids(clientes)).toEqual(['A', 'O', 'N', 'P', 'B', 'C', 'Q', 'R'])
+      expect(ids([...clientes].reverse())).toEqual(['A', 'O', 'N', 'P', 'B', 'C', 'Q', 'R'])
+    })
+
+    it('encaixe de ontem ou de amanhã é ignorado: o cliente fica nos pendentes', () => {
+      const clientes = [...base, pendente('P', 4, 40, encaixe('A', ONTEM)), pendente('O', 7, 70, encaixe('A', '2026-10-06'))]
+      const { itens, inicioDosAtrasados } = rota(clientes)
+      expect(itens.map((item) => [item.cliente.id, item.encaixado])).toEqual([
+        ['A', false], ['B', false], ['C', false], ['Q', false], ['P', false], ['R', false], ['O', false],
+      ])
+      expect(inicioDosAtrasados).toBe(3)
+    })
+
+    it('cliente do dia com encaixe de hoje fica no lugar do número dele', () => {
+      const { itens, inicioDosAtrasados } = rota([deHoje('A', 1, 10, encaixe('C')), deHoje('B', 2, 20), deHoje('C', 3, 30)])
+      expect(itens.map((item) => [item.cliente.id, item.encaixado])).toEqual([['A', false], ['B', false], ['C', false]])
+      expect(inicioDosAtrasados).toBe(-1)
+    })
+
+    it('quem não acha o depoisDe no bloco do dia vai para o fim dele, entre si pela ordem na rota', () => {
+      const clientes = [
+        ...base,
+        deHoje('ARQ', 20, 15, { arquivado: true }),
+        pendente('VENCIDO', 21, 25, encaixe('A', ONTEM)),
+        pendente('O1', 22, 90, encaixe('ARQ')),
+        pendente('O2', 23, 12, encaixe('VENCIDO')),
+        pendente('O3', 24, 35, encaixe('NAO-EXISTE')),
+        pendente('W', 28, 20, encaixe('O3')),
+        pendente('X', 25, 44, encaixe('Y')),
+        pendente('Y', 26, 33, encaixe('X')),
+        pendente('Z', 27, undefined, encaixe('Z')),
+      ]
+      const esperado = ['A', 'B', 'C', 'Z', 'O2', 'W', 'Y', 'O3', 'X', 'O1', 'Q', 'VENCIDO', 'R']
+      const { itens, inicioDosAtrasados } = rota(clientes)
+      expect(itens.map((item) => item.cliente.id)).toEqual(esperado)
+      expect(itens.map((item) => item.encaixado)).toEqual([...Array(3).fill(false), ...Array(7).fill(true), ...Array(3).fill(false)])
+      expect(inicioDosAtrasados).toBe(10)
+      expect(ids([...clientes].reverse())).toEqual(esperado)
+    })
+
+    it('encaixado visitado hoje continua no lugar do encaixe', () => {
+      const p = pendente('P', 4, 40, { ...encaixe('A'), ultimoVisitado: HOJE })
+      const { itens, inicioDosAtrasados } = rota([...base, p])
+      expect(itens.map((item) => item.cliente.id)).toEqual(['A', 'P', 'B', 'C', 'Q', 'R'])
+      expect(itens[1]).toEqual({ cliente: p, estado: rotas.estadoNaRota(p, HOJE), encaixado: true })
+      expect(itens[1].estado).toMatchObject({ situacao: 'visitado', atrasado: true })
+      expect(inicioDosAtrasados).toBe(4)
+    })
+
+    it('com todos os atrasados encaixados o início é -1', () => {
+      const { itens, inicioDosAtrasados } = rota([deHoje('A', 1, 10), pendente('P', 4, 40, encaixe('A'))])
+      expect(itens.map((item) => item.cliente.id)).toEqual(['A', 'P'])
+      expect(inicioDosAtrasados).toBe(-1)
+    })
+
+    it('não altera a lista nem os clientes', () => {
+      const clientes = [...base, pendente('P', 4, 40, encaixe('B')), pendente('O', 7, 70, encaixe('SUMIDO'))]
+      const antes = structuredClone(clientes)
+      rota(clientes)
+      expect(clientes).toEqual(antes)
+    })
+  })
+
+  describe('arrasteNaRotaDeHoje', () => {
+    const n = (clienteId: string, ordemNaRota: number): rotas.NumeroNaRota =>
+      ({ clienteId, ordemNaRota, subOrdemNaRota: null, desempateNaRota: null })
+    const arrastar = (clientes: readonly ClienteNaRota[], de: number, para: number) => {
+      const { itens, inicioDosAtrasados } = rota(clientes)
+      return rotas.arrasteNaRotaDeHoje(itens, inicioDosAtrasados, de, para, clientes, HOJE)
+    }
+    type Resultado = ReturnType<typeof rotas.arrasteNaRotaDeHoje>
+    // Os testes não usam subnúmero nem desempate: basta gravar o número inteiro.
+    const gravar = (clientes: readonly ClienteNaRota[], resultado: Resultado) =>
+      clientes.map((c) => {
+        const novo = { ...c }
+        const alteracao = resultado.encaixes.find((encaixe) => encaixe.clienteId === c.id)
+        if (alteracao?.encaixeNoDia === null) delete novo.encaixeNoDia
+        else if (alteracao) novo.encaixeNoDia = alteracao.encaixeNoDia
+        const numero = resultado.numeros?.find((item) => item.clienteId === c.id)
+        if (numero) novo.ordemNaRota = numero.ordemNaRota
+        return novo
+      })
+    const mover = (lista: readonly string[], de: number, para: number) => {
+      const nova = [...lista]
+      const [movido] = nova.splice(de, 1)
+      nova.splice(para, 0, movido)
+      return nova
+    }
+    // Depois de gravar, a rota de hoje mostra o que o dono soltou.
+    const ficaOndeSoltou = (clientes: readonly ClienteNaRota[], de: number, para: number) => {
+      const resultado = arrastar(clientes, de, para)
+      expect(ids(gravar(clientes, resultado))).toEqual(mover(ids(clientes), de, para))
+      return resultado
+    }
+    const nada = { numeros: [], encaixes: [] }
+
+    // A B C | P Q R, início 3.
+    const base = [
+      deHoje('A', 1, 10), deHoje('B', 2, 20), deHoje('C', 3, 30), pendente('P', 4, 40), pendente('Q', 5, 50), pendente('R', 6, 60),
+    ]
+
+    describe('pendente solto no bloco do dia', () => {
+      it('encaixa com data de hoje e depoisDe do cliente de cima', () => {
+        expect(ficaOndeSoltou(base, 3, 1)).toStrictEqual({ numeros: [], encaixes: [{ clienteId: 'P', encaixeNoDia: em('A') }] })
+      })
+
+      it('no topo, sem depoisDe', () => {
+        const resultado = ficaOndeSoltou(base, 4, 0)
+        expect(resultado).toStrictEqual({ numeros: [], encaixes: [{ clienteId: 'Q', encaixeNoDia: { data: HOJE } }] })
+        expect(resultado.encaixes[0].encaixeNoDia).not.toHaveProperty('depoisDe')
+      })
+
+      it('em para = início − 1 ainda é o bloco do dia', () => {
+        expect(ficaOndeSoltou(base, 5, 2)).toStrictEqual({ numeros: [], encaixes: [{ clienteId: 'R', encaixeNoDia: em('B') }] })
+      })
+
+      it('o encaixado logo abaixo com o mesmo depoisDe passa a ficar depois do arrastado', () => {
+        // A P B C | Q R
+        const clientes = [...base.filter((c) => c.id !== 'P'), pendente('P', 4, 40, encaixe('A'))]
+        expect(ficaOndeSoltou(clientes, 4, 1)).toStrictEqual({
+          numeros: [], encaixes: [{ clienteId: 'Q', encaixeNoDia: em('A') }, { clienteId: 'P', encaixeNoDia: em('Q') }],
+        })
+      })
+
+      it('no topo, acima de um encaixado sem depoisDe, ele passa a ficar depois do arrastado', () => {
+        // P A B C | Q R
+        const clientes = [...base.filter((c) => c.id !== 'P'), pendente('P', 4, 40, encaixe())]
+        expect(ficaOndeSoltou(clientes, 4, 0)).toStrictEqual({
+          numeros: [], encaixes: [{ clienteId: 'Q', encaixeNoDia: { data: HOJE } }, { clienteId: 'P', encaixeNoDia: em('Q') }],
+        })
+      })
+
+      it('o de baixo não muda quando é do dia, mesmo com um encaixe gravado que é ignorado', () => {
+        const clientes = base.map((c) => (c.id === 'B' ? { ...c, ...encaixe('A') } : c))
+        expect(ficaOndeSoltou(clientes, 3, 1)).toStrictEqual({ numeros: [], encaixes: [{ clienteId: 'P', encaixeNoDia: em('A') }] })
+      })
+
+      it('quem aponta para um pendente não encaixado não muda quando ele é encaixado', () => {
+        // A B C O | P: O aponta para P, que está nos pendentes, e fica no fim do bloco do dia.
+        const clientes = [deHoje('A', 1, 10), deHoje('B', 2, 20), deHoje('C', 3, 30), pendente('O', 7, 70, encaixe('P')), pendente('P', 4, 40)]
+        expect(arrastar(clientes, 4, 1)).toStrictEqual({ numeros: [], encaixes: [{ clienteId: 'P', encaixeNoDia: em('A') }] })
+      })
+
+      it('o de baixo não muda quando é encaixado com outro depoisDe', () => {
+        // A B C O | P Q R: O não acha o seu depoisDe e fica no fim do bloco do dia.
+        const clientes = [...base, pendente('O', 7, 70, encaixe('SUMIDO'))]
+        expect(ficaOndeSoltou(clientes, 4, 3)).toStrictEqual({ numeros: [], encaixes: [{ clienteId: 'P', encaixeNoDia: em('C') }] })
+      })
+    })
+
+    describe('encaixado solto no bloco do dia', () => {
+      // A X Y B C | P, com Y preso a X.
+      const comPresos = [
+        deHoje('A', 1, 10), deHoje('B', 2, 20), deHoje('C', 3, 30),
+        pendente('X', 7, 70, encaixe('A')), pendente('Y', 8, 80, encaixe('X')), pendente('P', 4, 40),
+      ]
+
+      it('ganha o depoisDe do de cima, e quem estava preso a ele herda o depoisDe antigo dele', () => {
+        expect(ficaOndeSoltou(comPresos, 1, 3)).toStrictEqual({
+          numeros: [], encaixes: [{ clienteId: 'X', encaixeNoDia: em('B') }, { clienteId: 'Y', encaixeNoDia: em('A') }],
+        })
+      })
+
+      it('no topo, sem depoisDe', () => {
+        expect(ficaOndeSoltou(comPresos, 1, 0)).toStrictEqual({
+          numeros: [], encaixes: [{ clienteId: 'X', encaixeNoDia: { data: HOJE } }, { clienteId: 'Y', encaixeNoDia: em('A') }],
+        })
+      })
+
+      it('logo depois do que estava preso a ele', () => {
+        expect(ficaOndeSoltou(comPresos, 1, 2)).toStrictEqual({
+          numeros: [], encaixes: [{ clienteId: 'X', encaixeNoDia: em('Y') }, { clienteId: 'Y', encaixeNoDia: em('A') }],
+        })
+      })
+
+      it('o preso a um encaixado do topo herda o topo, sem depoisDe', () => {
+        // X Y A B C | P
+        const clientes = comPresos.map((c) => (c.id === 'X' ? { ...c, ...encaixe() } : c))
+        const resultado = ficaOndeSoltou(clientes, 0, 2)
+        expect(resultado).toStrictEqual({
+          numeros: [], encaixes: [{ clienteId: 'X', encaixeNoDia: em('A') }, { clienteId: 'Y', encaixeNoDia: { data: HOJE } }],
+        })
+        expect(resultado.encaixes[1].encaixeNoDia).not.toHaveProperty('depoisDe')
+      })
+
+      it('em para = início − 1 ainda é o bloco do dia', () => {
+        expect(ficaOndeSoltou(comPresos, 1, 4)).toStrictEqual({
+          numeros: [], encaixes: [{ clienteId: 'X', encaixeNoDia: em('C') }, { clienteId: 'Y', encaixeNoDia: em('A') }],
+        })
+      })
+
+      it('acima de outro encaixado com o mesmo depoisDe, esse passa a ficar depois dele', () => {
+        // A X Y B C | P; Y sobe para logo depois de A.
+        expect(ficaOndeSoltou(comPresos, 2, 1)).toStrictEqual({
+          numeros: [], encaixes: [{ clienteId: 'Y', encaixeNoDia: em('A') }, { clienteId: 'X', encaixeNoDia: em('Y') }],
+        })
+      })
+
+      it('preso a ele mesmo, aparece uma vez só', () => {
+        // A B C Z | P: Z não acha o depoisDe e fica no fim do bloco do dia.
+        const clientes = [deHoje('A', 1, 10), deHoje('B', 2, 20), deHoje('C', 3, 30), pendente('Z', 9, 90, encaixe('Z')), pendente('P', 4, 40)]
+        expect(ficaOndeSoltou(clientes, 3, 0)).toStrictEqual({ numeros: [], encaixes: [{ clienteId: 'Z', encaixeNoDia: { data: HOJE } }] })
+      })
+    })
+
+    describe('encaixado solto no bloco de pendentes', () => {
+      // A X Y B C | P Q, com Y preso a X.
+      const comPresos = [
+        deHoje('A', 1, 10), deHoje('B', 2, 20), deHoje('C', 3, 30),
+        pendente('X', 7, 45, encaixe('A')), pendente('Y', 8, 80, encaixe('X')), pendente('P', 4, 40), pendente('Q', 5, 50),
+      ]
+
+      it.each([5, 6])('perde o encaixe, e quem estava preso a ele herda o depoisDe antigo dele (para %i)', (para) => {
+        const resultado = arrastar(comPresos, 1, para)
+        expect(resultado).toStrictEqual({
+          numeros: [], encaixes: [{ clienteId: 'X', encaixeNoDia: null }, { clienteId: 'Y', encaixeNoDia: em('A') }],
+        })
+        // De volta aos pendentes, ele fica no lugar do número dele.
+        expect(ids(gravar(comPresos, resultado))).toEqual(['A', 'Y', 'B', 'C', 'P', 'X', 'Q'])
+      })
+
+      it('só os encaixados de hoje herdam: um encaixe de ontem ou um ignorado apontando para ele fica como está', () => {
+        // A X B C | Q
+        const clientes = [
+          deHoje('A', 1, 10), deHoje('B', 2, 20, encaixe('X')), deHoje('C', 3, 30),
+          pendente('X', 7, 70, encaixe('A')), pendente('Q', 5, 50, encaixe('X', ONTEM)),
+        ]
+        expect(arrastar(clientes, 1, 4)).toStrictEqual({ numeros: [], encaixes: [{ clienteId: 'X', encaixeNoDia: null }] })
+      })
+    })
+
+    describe('cliente do dia', () => {
+      it.each([3, 5])('solto no bloco de pendentes, nada muda (para %i)', (para) => {
+        expect(arrastar(base, 0, para)).toStrictEqual(nada)
+      })
+
+      // A X B C | P, com X preso a A.
+      const comEncaixado = [deHoje('A', 1, 10), deHoje('B', 2, 20), deHoje('C', 3, 30), pendente('X', 7, 70, encaixe('A')), pendente('P', 4, 40)]
+
+      it('no bloco do dia, o número sai do bloco sem os encaixados', () => {
+        expect(ficaOndeSoltou(comEncaixado, 3, 2)).toStrictEqual({ numeros: [n('C', 11)], encaixes: [] })
+      })
+
+      it('solto entre um cliente e o encaixado preso a ele, fica depois do encaixado', () => {
+        const resultado = arrastar(comEncaixado, 3, 1)
+        expect(resultado).toStrictEqual({ numeros: [n('C', 11)], encaixes: [] })
+        expect(ids(gravar(comEncaixado, resultado))).toEqual(['A', 'X', 'C', 'B', 'P'])
+      })
+
+      it('os encaixados presos a ele vão junto', () => {
+        const resultado = arrastar(comEncaixado, 0, 2)
+        expect(resultado).toStrictEqual({ numeros: [n('A', 21)], encaixes: [] })
+        expect(ids(gravar(comEncaixado, resultado))).toEqual(['B', 'A', 'X', 'C', 'P'])
+      })
+
+      it('trocar de lado só com um encaixado não muda nada', () => {
+        expect(arrastar(comEncaixado, 2, 1)).toStrictEqual(nada)
+      })
+
+      it('o número livre é conferido em todos os clientes', () => {
+        const clientes = [...comEncaixado, deHoje('FORA', 9, 11, { diasDeVisita: [20] })]
+        expect(arrastar(clientes, 3, 2)).toStrictEqual({ numeros: [n('C', 12)], encaixes: [] })
+      })
+    })
+
+    describe('pendente no bloco de pendentes', () => {
+      // A X B | P Q R, com X preso a A.
+      const clientes = [
+        deHoje('A', 1, 1), deHoje('B', 2, 20), pendente('X', 7, 70, encaixe('A')),
+        pendente('P', 4, 40), pendente('Q', 5, 50), pendente('R', 6, 60),
+      ]
+
+      it('usa numerosDoArraste do bloco de pendentes, com os números de todos', () => {
+        const resultado = ficaOndeSoltou(clientes, 5, 3)
+        expect(resultado).toStrictEqual({ numeros: [n('R', 2)], encaixes: [] })
+        const pendentes = clientes.filter((c) => ['P', 'Q', 'R'].includes(c.id))
+        expect(resultado.numeros).toEqual(rotas.numerosDoArraste(pendentes, 2, 0, clientes))
+      })
+
+      it('em para = início fica no topo dos pendentes', () => {
+        expect(ficaOndeSoltou(base, 5, 3)).toStrictEqual({ numeros: [n('R', 1)], encaixes: [] })
+      })
+    })
+
+    it('sem bloco de pendentes, tudo é bloco do dia', () => {
+      // A X B, com X preso a A e início -1.
+      const clientes = [deHoje('A', 1, 10), deHoje('B', 2, 20), pendente('X', 7, 70, encaixe('A'))]
+      expect(rota(clientes).inicioDosAtrasados).toBe(-1)
+      expect(ficaOndeSoltou(clientes, 1, 2)).toStrictEqual({ numeros: [], encaixes: [{ clienteId: 'X', encaixeNoDia: em('B') }] })
+      expect(arrastar(clientes, 0, 2)).toStrictEqual({ numeros: [n('A', 21)], encaixes: [] })
+      expect(arrastar([deHoje('A', 1, 10), deHoje('B', 2, 20)], 1, 0)).toStrictEqual({ numeros: [n('B', 1)], encaixes: [] })
+    })
+
+    it('quando o número passaria de 9999, numeros é null nos dois blocos', () => {
+      expect(arrastar([deHoje('A', 1, 9998), deHoje('B', 2, 9999)], 0, 1)).toStrictEqual({ numeros: null, encaixes: [] })
+      expect(arrastar([pendente('P', 1, 9998), pendente('Q', 2, 9999)], 0, 1)).toStrictEqual({ numeros: null, encaixes: [] })
+    })
+
+    describe('arraste sem efeito', () => {
+      // A B C O | P, com O no fim do bloco do dia sem achar o depoisDe.
+      const clientes = [deHoje('A', 1, 10), deHoje('B', 2, 20), deHoje('C', 3, 30), pendente('O', 7, 70, encaixe('SUMIDO')), pendente('P', 4, 40)]
+
+      it.each([0, 3, 4])('soltar no mesmo lugar: nada muda (%i)', (indice) => {
+        expect(arrastar(clientes, indice, indice)).toStrictEqual(nada)
+      })
+
+      it.each([
+        [0, 5], [-1, 1], [0, 1.5], [5, 0], [1, -1], [1.5, 0], [NaN, 1], [1, NaN], [Infinity, 1], [1, Infinity],
+      ])('índices inválidos de %s para %s: nada muda', (de, para) => {
+        expect(arrastar(clientes, de, para)).toStrictEqual(nada)
+      })
+
+      it('lista vazia: nada muda', () => {
+        expect(rotas.arrasteNaRotaDeHoje([], -1, 0, 0, [], HOJE)).toStrictEqual(nada)
+      })
+
+      it('não altera os itens nem os clientes', () => {
+        const { itens, inicioDosAtrasados } = rota(clientes)
+        const antesDosItens = structuredClone(itens)
+        const antesDosClientes = structuredClone(clientes)
+        rotas.arrasteNaRotaDeHoje(itens, inicioDosAtrasados, 3, 0, clientes, HOJE)
+        rotas.arrasteNaRotaDeHoje(itens, inicioDosAtrasados, 0, 2, clientes, HOJE)
+        expect(itens).toEqual(antesDosItens)
+        expect(clientes).toEqual(antesDosClientes)
+      })
     })
   })
 })
