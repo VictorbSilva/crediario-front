@@ -165,7 +165,9 @@ export function ParadaDaRota({ cliente, estado, aoMarcar, cobrancaMarcada, aoNum
       aoNumerar={aoNumerar}
       liProps={{
         ref: setNodeRef,
-        style: { transform: CSS.Transform.toString(transform), transition },
+        // Só a translação: o DndContext põe no arrastado a escala do item de baixo, e os itens da
+        // rota não têm a mesma altura. Sobre o separador, o card encolhia até a altura dele.
+        style: { transform: CSS.Translate.toString(transform), transition },
         arrastando: isDragging,
       }}
       alca={
