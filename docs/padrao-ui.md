@@ -228,3 +228,26 @@ ancorado no botão "+" (ou no número), e não no `ModalDeFormulario`.
 - **Abaixo da linha**, só quando houver: o erro em `text-xs text-danger`, com `role="alert"` e
   ligado ao campo por `aria-describedby`, e o aviso da lista não sincronizada em
   `text-xs text-warning`. Os dois têm `max-w-[15rem]`, para o balão crescer o mínimo.
+
+### Arraste entre blocos
+
+Pedido do dono em 01/12/2026 (tarefas S4b e S4c): na rota de hoje, o separador "Visitas de dias
+anteriores" divide a lista em dois blocos, e o arraste pode passar de um para o outro.
+
+- **Pendente solto no bloco do dia:** fica encaixado ali só hoje, no lugar onde foi solto, e não
+  muda de número. Amanhã, sem visita marcada, volta aos pendentes. O card não ganha selo novo: o
+  "Visita pendente desde…" já mostra que ele é pendente.
+- **Encaixado arrastado de volta aos pendentes:** perde o encaixe e volta ao lugar do número dele.
+  É o jeito de desfazer um arraste errado.
+- **Cliente do dia solto nos pendentes:** nada muda.
+- **O separador é alvo de soltura**, só na rota de hoje (`useDroppable`, id `'fim-do-dia'`): solto
+  nele, o cliente fica como último do bloco do dia. Sem ele não haveria como chegar lá: sobre o
+  último cliente do dia o arrastado fica antes dele, e sobre o primeiro pendente conta como
+  pendentes. Enquanto um card está sobre o separador, ele ganha `rounded-lg bg-danger-soft`, o
+  fundo suave do mesmo tom do texto `text-danger`, sem mudar de tamanho.
+- **Prévia do arraste:** o separador está no `SortableContext` (`useSortable` com
+  `disabled: { draggable: true }`), logo antes do primeiro pendente, e se desloca junto com os
+  cards. Quem não está sendo arrastado nunca troca de bloco na prévia. Vindo de cima e sobre o
+  separador, a prévia mostra o card antes dele, no fim do bloco do dia, que é onde ele fica.
+- **Leitor de tela:** sobre o separador, o anúncio diz "no fim dos clientes do dia" no lugar de
+  "na posição X de N", porque o separador não é um card.

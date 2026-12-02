@@ -22,6 +22,7 @@ export type Cliente = {
   ordemNaRota?: number
   subOrdemNaRota?: number
   desempateNaRota?: number
+  encaixeNoDia?: { data: string; depoisDe?: string }
   ultimaMarca?: 'visitado' | 'ausente'
   ultimaMarcaEm?: string
   ultimoVisitado?: string

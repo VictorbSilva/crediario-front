@@ -197,6 +197,23 @@ describe('mapeamento do documento para Cliente', () => {
       expect(clientes[1][campo]).toBeUndefined()
     }
   })
+
+  it('lê o encaixe no dia de quem tem, com ou sem depoisDe, e quem não tem fica sem o campo', () => {
+    contexto()
+    simulado.efeitos[0]()
+    simulado.onSnapshot.mock.calls[0][2]({
+      docs: [
+        { id: 'ana', data: () => ({ ...cliente, encaixeNoDia: { data: '2026-10-05', depoisDe: 'caio' } }), metadata: { hasPendingWrites: false } },
+        { id: 'bia', data: () => ({ ...cliente, encaixeNoDia: { data: '2026-10-05' } }), metadata: { hasPendingWrites: false } },
+        { id: 'caio', data: () => cliente, metadata: { hasPendingWrites: false } },
+      ],
+      metadata: { fromCache: true },
+    })
+    const [clientes] = simulado.setters[0].mock.calls[0] as [Cliente[]]
+    expect(clientes.map((c) => c.encaixeNoDia)).toStrictEqual([
+      { data: '2026-10-05', depoisDe: 'caio' }, { data: '2026-10-05' }, undefined,
+    ])
+  })
 })
 
 describe('próxima cobrança', () => {
@@ -366,6 +383,65 @@ describe('definirOrdensNaRota', () => {
     const erro = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     simulado.lote.commit.mockReturnValueOnce(Promise.reject(causa))
     contexto().definirOrdensNaRota([n('ana', 3)])
+    expect(falhasEmpilhadas()).toEqual([])
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(erro).toHaveBeenCalledExactlyOnceWith('[clientes]', 'Não foi possível salvar a nova ordem da rota.', causa)
+    expect(falhasEmpilhadas().map((falha) => falha.mensagem)).toEqual(['Não foi possível salvar a nova ordem da rota.'])
+    erro.mockRestore()
+  })
+})
+
+describe('definirEncaixesNoDia', () => {
+  const carimbos = { atualizadoEm: 'carimbo-do-servidor', atualizadoPor: 'aparelho' }
+
+  it('grava o encaixe de cada cliente de um arraste num lote só, no documento de cada um', () => {
+    contexto().definirEncaixesNoDia([
+      { clienteId: 'ana', encaixeNoDia: { data: '2026-10-05', depoisDe: 'caio' } },
+      { clienteId: 'bia', encaixeNoDia: { data: '2026-10-05' } },
+    ])
+    expect(doc).toHaveBeenNthCalledWith(1, {}, 'businesses', 'loja-treino', 'clients', 'ana')
+    expect(doc).toHaveBeenNthCalledWith(2, {}, 'businesses', 'loja-treino', 'clients', 'bia')
+    expect(simulado.writeBatch).toHaveBeenCalledTimes(1)
+    expect(simulado.lote.update.mock.calls).toStrictEqual([
+      ['referencia', { encaixeNoDia: { data: '2026-10-05', depoisDe: 'caio' }, ...carimbos }],
+      ['referencia', { encaixeNoDia: { data: '2026-10-05' }, ...carimbos }],
+    ])
+    expect(simulado.lote.commit).toHaveBeenCalledTimes(1)
+    expect(simulado.updateDoc).not.toHaveBeenCalled()
+  })
+
+  it('null apaga o campo com deleteField, porque a regra recusa null', () => {
+    contexto().definirEncaixesNoDia([
+      { clienteId: 'ana', encaixeNoDia: null },
+      { clienteId: 'bia', encaixeNoDia: { data: '2026-10-05', depoisDe: 'caio' } },
+    ])
+    expect(simulado.lote.update.mock.calls).toStrictEqual([
+      ['referencia', { encaixeNoDia: 'remover-campo', ...carimbos }],
+      ['referencia', { encaixeNoDia: { data: '2026-10-05', depoisDe: 'caio' }, ...carimbos }],
+    ])
+  })
+
+  it('não toca nos números da rota', () => {
+    contexto().definirEncaixesNoDia([{ clienteId: 'ana', encaixeNoDia: { data: '2026-10-05' } }])
+    const [, campos] = simulado.lote.update.mock.calls[0] as unknown as [unknown, Record<string, unknown>]
+    expect(Object.keys(campos).sort()).toEqual(['atualizadoEm', 'atualizadoPor', 'encaixeNoDia'])
+  })
+
+  it('não escreve com lista vazia nem sem empresa', () => {
+    contexto().definirEncaixesNoDia([])
+    simulado.businessId = null
+    contexto().definirEncaixesNoDia([{ clienteId: 'ana', encaixeNoDia: null }])
+    expect(simulado.writeBatch).not.toHaveBeenCalled()
+    expect(simulado.lote.commit).not.toHaveBeenCalled()
+    expect(simulado.updateDoc).not.toHaveBeenCalled()
+  })
+
+  it('empilha a falha da nova ordem quando o servidor recusa o lote', async () => {
+    const causa = new Error('permission-denied')
+    const erro = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    simulado.lote.commit.mockReturnValueOnce(Promise.reject(causa))
+    contexto().definirEncaixesNoDia([{ clienteId: 'ana', encaixeNoDia: { data: '2026-10-05' } }])
     expect(falhasEmpilhadas()).toEqual([])
     await Promise.resolve()
     await Promise.resolve()
