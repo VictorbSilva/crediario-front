@@ -1684,6 +1684,11 @@ O campo `encaixeNoDia` está descrito na regra de `clients`, acima.
   de cima a prévia padrão poria o card depois do separador, então `estrategiaComSeparador` troca
   esse caso pelo de soltar sobre o último do dia. `ids` continua só com os cards: o separador não
   conta nos índices de `arrasteNaRotaDeHoje` nem nos anúncios.
+- **Card e separador usam `CSS.Translate`, nunca `CSS.Transform`** (visto na `treino` em
+  02/12/2026). O `DndContext` põe no transform do arrastado a escala do item de baixo
+  (`over.rect / activeNodeRect`, `adjustScale` no `@dnd-kit/core`). Com o separador na lista, o card
+  sobre ele encolhia até os 24 px do separador. Itens de alturas diferentes (card com referência,
+  com etiqueta, o separador) não podem levar escala.
 - Só se grava o que `arrasteNaRotaDeHoje` devolve, num `writeBatch` por tipo
   (`definirOrdensNaRota`, `definirEncaixesNoDia`). Offline a recusa da regra é silenciosa e chega
   tarde: o formato dos encaixes é exatamente o que a regra aceita, sem `depoisDe: undefined`.

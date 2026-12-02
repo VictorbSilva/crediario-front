@@ -25,7 +25,8 @@ const simulado = vi.hoisted(() => ({
   ordenavel: null as unknown,
   // Liga o isOver do separador sem arrastar de verdade: no jsdom não há geometria para isso.
   sobreOFim: false,
-  deslocamentoDoFim: null as { x: number; y: number; scaleX: number; scaleY: number } | null,
+  // O transform que o dnd-kit daria a cada item, por id: no jsdom ele é sempre nulo.
+  deslocamentos: {} as Record<string, { x: number; y: number; scaleX: number; scaleY: number }>,
   ordenaveis: [] as { id: unknown; disabled: unknown }[],
 }))
 
@@ -53,11 +54,10 @@ vi.mock('@dnd-kit/sortable', async (importOriginal) => {
     useSortable: (argumentos: Parameters<typeof real.useSortable>[0]) => {
       simulado.ordenaveis.push({ id: argumentos.id, disabled: argumentos.disabled })
       const ordenavel = real.useSortable(argumentos)
-      if (argumentos.id !== 'fim-do-dia') return ordenavel
       return {
         ...ordenavel,
-        isOver: simulado.sobreOFim || ordenavel.isOver,
-        transform: simulado.deslocamentoDoFim ?? ordenavel.transform,
+        isOver: (argumentos.id === 'fim-do-dia' && simulado.sobreOFim) || ordenavel.isOver,
+        transform: simulado.deslocamentos[String(argumentos.id)] ?? ordenavel.transform,
       }
     },
   }
@@ -151,7 +151,7 @@ beforeEach(() => {
   simulado.dnd = null
   simulado.ordenavel = null
   simulado.sobreOFim = false
-  simulado.deslocamentoDoFim = null
+  simulado.deslocamentos = {}
   simulado.ordenaveis = []
 })
 
@@ -868,9 +868,17 @@ describe('RotasPage — encaixe no dia (S4c)', () => {
 
     it('o separador se desloca como o dnd-kit manda, junto com os cards', () => {
       simulado.clientes = estado(BASE)
-      simulado.deslocamentoDoFim = { x: 0, y: -110, scaleX: 1, scaleY: 1 }
+      simulado.deslocamentos = { 'fim-do-dia': { x: 0, y: -110, scaleX: 1, scaleY: 1 } }
       montar()
-      expect(item('Visitas de dias anteriores').style.transform).toBe('translate3d(0px, -110px, 0) scaleX(1) scaleY(1)')
+      expect(item('Visitas de dias anteriores').style.transform).toBe('translate3d(0px, -110px, 0)')
+    })
+
+    it('o card arrastado sobre o separador não encolhe para o tamanho dele: só se desloca', () => {
+      // O DndContext põe no arrastado a escala do item de baixo (24 px do separador / 100 px do card).
+      simulado.clientes = estado(BASE)
+      simulado.deslocamentos = { lia: { x: 0, y: 330, scaleX: 1, scaleY: 0.24 } }
+      montar()
+      expect(item('Lia Cruz').style.transform).toBe('translate3d(0px, 330px, 0)')
     })
 
     it('sem pendente, ou em outra data, a lista ordenável é só dos cards', () => {

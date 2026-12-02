@@ -60,7 +60,7 @@ function SeparadorDosAtrasados() {
   return (
     <li
       ref={setNodeRef}
-      style={{ transform: CSS.Transform.toString(transform), transition }}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
       className={`rounded-lg px-1 pt-2 text-xs font-semibold text-danger ${isOver ? 'bg-danger-soft' : ''}`}
     >
       Visitas de dias anteriores
