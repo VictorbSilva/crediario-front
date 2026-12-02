@@ -1704,6 +1704,16 @@ O campo `encaixeNoDia` está descrito na regra de `clients`, acima.
   bloco do dia (nada muda se o encaixado já é o último), e cliente do dia é tratado como solto na
   última posição entre os não encaixados. O primeiro pendente também muda de bloco, sem mudar de
   índice na lista.
+- **O separador precisa estar no `SortableContext`, ou a prévia mente** (visto na `treino` em
+  02/12/2026). `verticalListSortingStrategy` desloca cada card pela altura do arrastado mais a
+  distância até o vizinho, e na fronteira essa distância inclui o separador. Fora da lista
+  ordenável, o separador ficava parado: com um encaixado descendo para os pendentes, o primeiro
+  pendente subia para cima do separador, como se fosse do bloco do dia, e voltava ao soltar; no
+  sentido contrário, o último do dia descia para os pendentes. Dentro dela, com
+  `disabled: { draggable: true }`, ele se desloca como um card. Como item da lista, sobre ele vindo
+  de cima a prévia padrão poria o card depois do separador, então `estrategiaComSeparador` troca
+  esse caso pelo de soltar sobre o último do dia. `ids` continua só com os cards: o separador não
+  conta nos índices de `arrasteNaRotaDeHoje` nem nos anúncios.
 - Só se grava o que `arrasteNaRotaDeHoje` devolve, num `writeBatch` por tipo
   (`definirOrdensNaRota`, `definirEncaixesNoDia`). Offline a recusa da regra é silenciosa e chega
   tarde: o formato dos encaixes é exatamente o que a regra aceita, sem `depoisDe: undefined`.

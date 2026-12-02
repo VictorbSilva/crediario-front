@@ -5,7 +5,6 @@ import {
   MouseSensor,
   TouchSensor,
   closestCenter,
-  useDroppable,
   useSensor,
   useSensors,
 } from '@dnd-kit/core'
@@ -14,8 +13,11 @@ import { restrictToParentElement, restrictToVerticalAxis } from '@dnd-kit/modifi
 import {
   SortableContext,
   sortableKeyboardCoordinates,
+  useSortable,
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
+import type { SortingStrategy } from '@dnd-kit/sortable'
+import { CSS } from '@dnd-kit/utilities'
 import { NumeroNaRota } from '@/components/rotas/NumeroNaRota'
 import type { AncoraDoBalao } from '@/components/rotas/NumeroNaRota'
 import { ParadaDaRota, ParadaFixa } from '@/components/rotas/ParadaDaRota'
@@ -47,15 +49,32 @@ const INSTRUCOES: ScreenReaderInstructions = {
 // primeiro pendente, nos pendentes). Não entra em `ids`, que são só os cards.
 const FIM_DO_DIA = 'fim-do-dia'
 
+// O separador entra no SortableContext, sem se arrastar, para o dnd-kit deslocá-lo junto com os
+// cards. Fora dele, a prévia desloca cada card pela distância até o vizinho, e na fronteira essa
+// distância inclui o separador: o primeiro pendente subia para o bloco do dia (ou o último do dia
+// descia para os pendentes) enquanto outro card cruzava o separador.
 function SeparadorDosAtrasados() {
-  const { setNodeRef, isOver } = useDroppable({ id: FIM_DO_DIA })
+  const { setNodeRef, isOver, transform, transition } = useSortable({
+    id: FIM_DO_DIA, disabled: { draggable: true },
+  })
   return (
     <li
       ref={setNodeRef}
+      style={{ transform: CSS.Transform.toString(transform), transition }}
       className={`rounded-lg px-1 pt-2 text-xs font-semibold text-danger ${isOver ? 'bg-danger-soft' : ''}`}
     >
       Visitas de dias anteriores
     </li>
+  )
+}
+
+// Solto no separador, o card fica no fim do bloco do dia. Vindo de cima, a prévia padrão o poria
+// logo depois do separador, nos pendentes: ela passa a ser a de soltar sobre o último do dia.
+function estrategiaComSeparador(indiceDoSeparador: number): SortingStrategy {
+  return (argumentos) => verticalListSortingStrategy(
+    argumentos.overIndex === indiceDoSeparador && argumentos.activeIndex < indiceDoSeparador
+      ? { ...argumentos, overIndex: indiceDoSeparador - 1 }
+      : argumentos,
   )
 }
 
@@ -121,6 +140,17 @@ export function RotasPage() {
   const ids = useMemo(
     () => (ehHoje ? itensHoje : itensData).map((item) => item.cliente.id),
     [ehHoje, itensHoje, itensData],
+  )
+  // Na ordem da tela: o separador vai logo antes do primeiro pendente, onde é desenhado.
+  const ordenaveis = useMemo(
+    () => (ehHoje && inicioDosAtrasados !== -1
+      ? [...ids.slice(0, inicioDosAtrasados), FIM_DO_DIA, ...ids.slice(inicioDosAtrasados)]
+      : ids),
+    [ehHoje, ids, inicioDosAtrasados],
+  )
+  const estrategia = useMemo(
+    () => estrategiaComSeparador(ordenaveis.indexOf(FIM_DO_DIA)),
+    [ordenaveis],
   )
   const clienteNumerando = numerando === null ? undefined : clientes.find((c) => c.id === numerando.clienteId)
   const numerar = (cliente: Cliente, ancora: AncoraDoBalao) => setNumerando({ clienteId: cliente.id, ancora })
@@ -297,7 +327,7 @@ export function RotasPage() {
               accessibility={{ announcements: anuncios, screenReaderInstructions: INSTRUCOES }}
               onDragEnd={aoSoltar}
             >
-              <SortableContext items={ids} strategy={verticalListSortingStrategy}>
+              <SortableContext items={ordenaveis} strategy={estrategia}>
                 <ul className="flex max-w-3xl flex-col gap-2.5">
                   {ehHoje
                     ? itensHoje.map((item, indice) => (
