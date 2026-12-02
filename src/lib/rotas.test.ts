@@ -467,6 +467,10 @@ function fixo(id: string, numero: number, ordemNaRota?: number, campos: CamposDe
   return cliente({ id, numero, ...(ordemNaRota === undefined ? {} : { ordemNaRota }), ...campos })
 }
 
+function sub(id: string, numero: number, ordemNaRota: number, subOrdemNaRota: number, campos: CamposDeTeste = {}): ClienteNaRota {
+  return fixo(id, numero, ordemNaRota, { subOrdemNaRota, ...campos })
+}
+
 describe('compararPorOrdemNaRota', () => {
   const ids = (clientes: readonly ClienteNaRota[]) => [...clientes].sort(rotas.compararPorOrdemNaRota).map((c) => c.id)
 
@@ -503,6 +507,69 @@ describe('compararPorOrdemNaRota', () => {
     const esperado = ['sem-2', 'sem-9', 'com-1', 'com-3-n4', 'com-3-n8', 'com-7']
     expect(ids(clientes)).toEqual(esperado)
     expect(ids([...clientes].reverse())).toEqual(esperado)
+  })
+
+  it('no mesmo número, o sem subnúmero vem antes, e o subnúmero conta como inteiro: 1, 1.1, 1.2, 1.9, 1.10, 2', () => {
+    const clientes = [
+      sub('1.10', 1, 1, 10), fixo('2', 2, 2), sub('1.2', 3, 1, 2), fixo('1', 9, 1), sub('1.9', 4, 1, 9), sub('1.1', 5, 1, 1),
+    ]
+    const esperado = ['1', '1.1', '1.2', '1.9', '1.10', '2']
+    expect(ids(clientes)).toEqual(esperado)
+    expect(ids([...clientes].reverse())).toEqual(esperado)
+    expect(rotas.compararPorOrdemNaRota(fixo('a', 9, 1), sub('b', 1, 1, 1))).toBeLessThan(0)
+    expect(rotas.compararPorOrdemNaRota(sub('b', 1, 1, 1), fixo('a', 9, 1))).toBeGreaterThan(0)
+  })
+
+  it('no mesmo número completo, desempate crescente, quem não tem por último, e depois o numero', () => {
+    const clientes = [
+      fixo('d2', 1, 3, { desempateNaRota: 2 }), fixo('sem-n5', 5, 3), fixo('d1', 9, 3, { desempateNaRota: 1 }),
+      fixo('sem-n2', 2, 3), sub('sub-d1', 7, 3, 1, { desempateNaRota: 1 }), sub('sub-sem', 3, 3, 1),
+    ]
+    const esperado = ['d1', 'd2', 'sem-n2', 'sem-n5', 'sub-d1', 'sub-sem']
+    expect(ids(clientes)).toEqual(esperado)
+    expect(ids([...clientes].reverse())).toEqual(esperado)
+    expect(rotas.compararPorOrdemNaRota(fixo('a', 9, 3, { desempateNaRota: 1 }), fixo('b', 1, 3))).toBeLessThan(0)
+    expect(rotas.compararPorOrdemNaRota(fixo('b', 1, 3), fixo('a', 9, 3, { desempateNaRota: 1 }))).toBeGreaterThan(0)
+  })
+
+  it('o desempate não passa na frente do número nem do subnúmero', () => {
+    expect(rotas.compararPorOrdemNaRota(fixo('a', 2, 2, { desempateNaRota: 9 }), fixo('b', 1, 3, { desempateNaRota: 1 })))
+      .toBeLessThan(0)
+    expect(rotas.compararPorOrdemNaRota(sub('a', 2, 1, 1, { desempateNaRota: 9 }), sub('b', 1, 1, 2, { desempateNaRota: 1 })))
+      .toBeLessThan(0)
+  })
+})
+
+describe('lerOrdemNaRota', () => {
+  it.each([
+    ['1', 1, null],
+    [' 12 ', 12, null],
+    ['0012', 12, null],
+    ['9999', 9999, null],
+    ['1.1', 1, 1],
+    ['1,1', 1, 1],
+    ['3.10', 3, 10],
+    ['9999.999', 9999, 999],
+    ['0', 0, null],
+  ])('lê %j como ordem %i e subnúmero %s', (texto, ordemNaRota, subOrdemNaRota) => {
+    expect(rotas.lerOrdemNaRota(texto)).toEqual({ ordemNaRota, subOrdemNaRota })
+  })
+
+  it.each(['', '   ', 'abc', '1.01', '1.0', '1.1000', '10000', '2.', '.2', '1.2.3', '-1', '1 .1', '1.1a', '+3'])(
+    'não lê %j',
+    (texto) => {
+      expect(rotas.lerOrdemNaRota(texto)).toBeNull()
+    },
+  )
+})
+
+describe('formatarOrdemNaRota', () => {
+  it('sem número, vazio; com número, o inteiro; com subnúmero, com ponto; o desempate não aparece', () => {
+    expect(rotas.formatarOrdemNaRota(fixo('a', 1))).toBe('')
+    expect(rotas.formatarOrdemNaRota(fixo('a', 1, 7))).toBe('7')
+    expect(rotas.formatarOrdemNaRota(sub('a', 1, 1, 1))).toBe('1.1')
+    expect(rotas.formatarOrdemNaRota(sub('a', 1, 1, 10))).toBe('1.10')
+    expect(rotas.formatarOrdemNaRota(fixo('a', 1, 3, { desempateNaRota: 2 }))).toBe('3')
   })
 })
 
@@ -614,39 +681,41 @@ describe('cobrancasDaDataFixa', () => {
 })
 
 describe('erroDaOrdemNaRota', () => {
-  const todos = [
-    { ...fixo('maria', 1, 7), nome: 'Maria' },
-    { ...fixo('arquivado', 2, 8, { arquivado: true }), nome: 'Arquivado' },
-    { ...fixo('eu', 3, 9), nome: 'Eu' },
-    { ...fixo('sem-numero', 4), nome: 'Sem número' },
-  ]
+  const FORMA = 'Use um número como 3 ou 3.1'
+  const FAIXA = 'Entre 1 e 9999'
+  const DEPOIS_DO_PONTO = 'Depois do ponto, de 1 a 999'
 
   it.each(['', '   '])('vazio é "sem número", sem erro (%j)', (texto) => {
-    expect(rotas.erroDaOrdemNaRota(texto, 'eu', todos)).toBeNull()
+    expect(rotas.erroDaOrdemNaRota(texto)).toBeNull()
   })
 
-  it.each(['abc', '2.5', '2,5', '1e3', '0x10', '12a', '7 7', '-'])('recusa %j: só número inteiro', (texto) => {
-    expect(rotas.erroDaOrdemNaRota(texto, 'eu', todos)).toBe('Só número inteiro')
+  it.each(['abc', '1e3', '0x10', '12a', '7 7', '-', '-1', '+3', '2.', '.5', '1..2', '1.2.3', '1, 2', '1.1a'])(
+    'recusa %j: não tem a forma de um número',
+    (texto) => {
+      expect(rotas.erroDaOrdemNaRota(texto)).toBe(FORMA)
+    },
+  )
+
+  it.each(['1.01', '3,05', '1.001', '00012'])('recusa %j: zero à esquerda que o número gravado não guarda', (texto) => {
+    expect(rotas.erroDaOrdemNaRota(texto)).toBe(FORMA)
   })
 
-  it.each(['0', '-0', '-1', '10000', '99999999999999999999'])('recusa %j: fora de 1 a 9999', (texto) => {
-    expect(rotas.erroDaOrdemNaRota(texto, 'eu', todos)).toBe('Entre 1 e 9999')
+  it.each(['0', '00', '0.5', '0.0', '10000', '10000.1', '99999999999999999999'])('recusa %j: fora de 1 a 9999', (texto) => {
+    expect(rotas.erroDaOrdemNaRota(texto)).toBe(FAIXA)
   })
 
-  it.each(['1', '9999', ' 12 ', '0012'])('aceita %j livre', (texto) => {
-    expect(rotas.erroDaOrdemNaRota(texto, 'eu', todos)).toBeNull()
+  it.each(['1.0', '1,0', '1.000', '1.1000', '3.99999'])('recusa %j: depois do ponto, fora de 1 a 999', (texto) => {
+    expect(rotas.erroDaOrdemNaRota(texto)).toBe(DEPOIS_DO_PONTO)
   })
 
-  it('recusa o número de outro cliente não arquivado, com o nome dele', () => {
-    expect(rotas.erroDaOrdemNaRota('7', 'eu', todos)).toBe('O número 7 já é de Maria')
-    expect(rotas.erroDaOrdemNaRota(' 007 ', 'eu', todos)).toBe('O número 7 já é de Maria')
-    expect(rotas.erroDaOrdemNaRota('9', 'maria', todos)).toBe('O número 9 já é de Eu')
-    expect(rotas.erroDaOrdemNaRota('7', 'cliente-novo', todos)).toBe('O número 7 já é de Maria')
+  it.each(['1', '9999', ' 12 ', '0012', '2.5', '1,1', '3.10', '3.999', '9999.999'])('aceita %j', (texto) => {
+    expect(rotas.erroDaOrdemNaRota(texto)).toBeNull()
   })
 
-  it('aceita o número de um arquivado e o número que o próprio cliente já tem', () => {
-    expect(rotas.erroDaOrdemNaRota('8', 'eu', todos)).toBeNull()
-    expect(rotas.erroDaOrdemNaRota('9', 'eu', todos)).toBeNull()
+  it('o que não dá erro é sempre o que lerOrdemNaRota lê', () => {
+    for (const texto of ['1', ' 12 ', '0012', '2.5', '1,1', '3.10', '9999.999']) {
+      expect(rotas.lerOrdemNaRota(texto)).not.toBeNull()
+    }
   })
 })
 
@@ -673,66 +742,66 @@ describe('sugestaoDeOrdemNaRota', () => {
   })
 })
 
-describe('numerosRepetidos', () => {
-  it('junta quem divide o número com outro; sem número não conta como repetido', () => {
-    expect(rotas.numerosRepetidos([fixo('a', 1, 5), fixo('b', 2, 5), fixo('c', 3, 6), fixo('d', 4), fixo('e', 5)]))
-      .toEqual(new Set(['a', 'b']))
-  })
-
-  it('arquivado não conta', () => {
-    expect(rotas.numerosRepetidos([fixo('a', 1, 5), fixo('z', 2, 5, { arquivado: true })])).toEqual(new Set())
-    expect(rotas.numerosRepetidos([fixo('a', 1, 5), fixo('z', 2, 5, { arquivado: true }), fixo('b', 3, 5)]))
-      .toEqual(new Set(['a', 'b']))
-  })
-
-  it('pega três no mesmo número e dois pares ao mesmo tempo', () => {
-    expect(rotas.numerosRepetidos([
-      fixo('a', 1, 5), fixo('d', 4, 6), fixo('b', 2, 5), fixo('f', 6, 7), fixo('c', 3, 5), fixo('e', 5, 6),
-    ])).toEqual(new Set(['a', 'b', 'c', 'd', 'e']))
-  })
-
-  it('lista vazia não tem repetido', () => {
-    expect(rotas.numerosRepetidos([])).toEqual(new Set())
-  })
-})
-
 describe('numerosDoArraste', () => {
   const arrastar = (bloco: readonly ClienteNaRota[], de: number, para: number, todos: readonly ClienteNaRota[] = bloco) =>
     rotas.numerosDoArraste(bloco, de, para, todos)
+  const n = (
+    clienteId: string, ordemNaRota: number, subOrdemNaRota: number | null = null, desempateNaRota: number | null = null,
+  ): rotas.NumeroNaRota => ({ clienteId, ordemNaRota, subOrdemNaRota, desempateNaRota })
   const aplicarNumeros = (clientes: readonly ClienteNaRota[], numeros: readonly rotas.NumeroNaRota[] | null) =>
     clientes.map((c) => {
       if (!numeros) throw new Error('O arraste devolveu null')
-      const novo = numeros.find((n) => n.clienteId === c.id)
-      return novo ? { ...c, ordemNaRota: novo.ordemNaRota } : c
+      const novo = numeros.find((numero) => numero.clienteId === c.id)
+      if (!novo) return c
+      const semOsDois = { ...c }
+      delete semOsDois.subOrdemNaRota
+      delete semOsDois.desempateNaRota
+      return {
+        ...semOsDois,
+        ordemNaRota: novo.ordemNaRota,
+        ...(novo.subOrdemNaRota === null ? {} : { subOrdemNaRota: novo.subOrdemNaRota }),
+        ...(novo.desempateNaRota === null ? {} : { desempateNaRota: novo.desempateNaRota }),
+      }
     })
   const ordem = (clientes: readonly ClienteNaRota[]) => [...clientes].sort(rotas.compararPorOrdemNaRota).map((c) => c.id)
+  const iguais = (quantos: number, ordemNaRota: number) =>
+    Array.from({ length: quantos }, (_, i) => fixo(`I${i + 1}`, i + 1, ordemNaRota))
+  const grupo = (quantos: number, ordemNaRota: number) =>
+    Array.from({ length: quantos }, (_, i) => sub(`G${i + 1}`, 100 + i, ordemNaRota, i + 1))
 
   describe('com inteiro livre entre os vizinhos', () => {
     const bloco = [fixo('A', 1, 10), fixo('B', 2, 20), fixo('C', 3, 30)]
 
     it('usa o menor livre entre o de cima e o de baixo', () => {
       const numeros = arrastar(bloco, 2, 1)
-      expect(numeros).toEqual([{ clienteId: 'C', ordemNaRota: 11 }])
+      expect(numeros).toEqual([n('C', 11)])
       expect(ordem(aplicarNumeros(bloco, numeros))).toEqual(['A', 'C', 'B'])
     })
 
     it('confere o livre em todos os clientes, não só no bloco', () => {
-      expect(arrastar(bloco, 2, 1, [...bloco, fixo('X', 4, 11), fixo('Y', 5, 12)]))
-        .toEqual([{ clienteId: 'C', ordemNaRota: 13 }])
+      expect(arrastar(bloco, 2, 1, [...bloco, fixo('X', 4, 11), fixo('Y', 5, 12)])).toEqual([n('C', 13)])
     })
 
     it('arquivado não ocupa número', () => {
-      expect(arrastar(bloco, 2, 1, [...bloco, fixo('Z', 4, 11, { arquivado: true })]))
-        .toEqual([{ clienteId: 'C', ordemNaRota: 11 }])
+      expect(arrastar(bloco, 2, 1, [...bloco, fixo('Z', 4, 11, { arquivado: true })])).toEqual([n('C', 11)])
     })
 
     it('no topo, o de cima vale 0', () => {
-      expect(arrastar(bloco, 1, 0)).toEqual([{ clienteId: 'B', ordemNaRota: 1 }])
+      expect(arrastar(bloco, 1, 0)).toEqual([n('B', 1)])
     })
 
     it('no fim, sem vizinho de baixo, vai para o primeiro livre depois do último', () => {
-      expect(arrastar(bloco, 0, 2)).toEqual([{ clienteId: 'A', ordemNaRota: 31 }])
-      expect(arrastar(bloco, 0, 2, [...bloco, fixo('X', 4, 31)])).toEqual([{ clienteId: 'A', ordemNaRota: 32 }])
+      expect(arrastar(bloco, 0, 2)).toEqual([n('A', 31)])
+      expect(arrastar(bloco, 0, 2, [...bloco, fixo('X', 4, 31)])).toEqual([n('A', 32)])
+    })
+
+    it('um inteiro só com subnúmeros, sem ninguém nele sozinho, conta como ocupado', () => {
+      expect(arrastar(bloco, 2, 1, [...bloco, sub('X', 4, 11, 1)])).toEqual([n('C', 12)])
+    })
+
+    it('o arrastado perde o desempate e o subnúmero que tinha', () => {
+      const comSub = [fixo('A', 1, 10), fixo('B', 2, 20), sub('C', 3, 30, 4, { desempateNaRota: 2 })]
+      expect(arrastar(comSub, 2, 1)).toEqual([n('C', 11)])
     })
   })
 
@@ -740,64 +809,57 @@ describe('numerosDoArraste', () => {
     it('o exemplo do prompt: 25, 26, 27, 28, 30, e o arrastado vai para depois do 25', () => {
       const bloco = [fixo('A', 1, 25), fixo('B', 2, 26), fixo('C', 3, 27), fixo('D', 4, 28), fixo('E', 5, 30), fixo('M', 6, 40)]
       const numeros = arrastar(bloco, 5, 1)
-      expect(numeros).toEqual([
-        { clienteId: 'M', ordemNaRota: 26 }, { clienteId: 'B', ordemNaRota: 27 },
-        { clienteId: 'C', ordemNaRota: 28 }, { clienteId: 'D', ordemNaRota: 29 },
-      ])
+      expect(numeros).toEqual([n('M', 26), n('B', 27), n('C', 28), n('D', 29)])
       expect(ordem(aplicarNumeros(bloco, numeros))).toEqual(['A', 'M', 'B', 'C', 'D', 'E'])
     })
 
     it('desloca também quem está fora do bloco e para no primeiro buraco', () => {
       const bloco = [fixo('A', 1, 25), fixo('B', 2, 26), fixo('M', 6, 40)]
       const todos = [...bloco, fixo('C', 3, 27), fixo('D', 4, 28), fixo('E', 5, 30)]
-      expect(arrastar(bloco, 2, 1, todos)).toEqual([
-        { clienteId: 'M', ordemNaRota: 26 }, { clienteId: 'B', ordemNaRota: 27 },
-        { clienteId: 'C', ordemNaRota: 28 }, { clienteId: 'D', ordemNaRota: 29 },
-      ])
+      expect(arrastar(bloco, 2, 1, todos)).toEqual([n('M', 26), n('B', 27), n('C', 28), n('D', 29)])
     })
 
     it('o número atual do arrastado conta como buraco', () => {
       const bloco = [fixo('A', 1, 25), fixo('B', 2, 26), fixo('M', 3, 27), fixo('D', 4, 28)]
       const numeros = arrastar(bloco, 2, 1)
-      expect(numeros).toEqual([{ clienteId: 'M', ordemNaRota: 26 }, { clienteId: 'B', ordemNaRota: 27 }])
+      expect(numeros).toEqual([n('M', 26), n('B', 27)])
       expect(ordem(aplicarNumeros(bloco, numeros))).toEqual(['A', 'M', 'B', 'D'])
     })
 
     it('arquivado não ocupa o número nem é deslocado', () => {
       const bloco = [fixo('A', 1, 25), fixo('B', 2, 26), fixo('M', 6, 40)]
       const todos = [...bloco, fixo('Z', 3, 27, { arquivado: true }), fixo('D', 4, 28)]
-      expect(arrastar(bloco, 2, 1, todos)).toEqual([
-        { clienteId: 'M', ordemNaRota: 26 }, { clienteId: 'B', ordemNaRota: 27 },
-      ])
+      expect(arrastar(bloco, 2, 1, todos)).toEqual([n('M', 26), n('B', 27)])
     })
 
     it('no topo, com 1 e 2 ocupados fora do bloco, desloca todos até o buraco', () => {
       const bloco = [fixo('A', 1, 3), fixo('B', 2, 20)]
       const todos = [fixo('X1', 3, 1), fixo('X2', 4, 2), ...bloco]
-      expect(arrastar(bloco, 1, 0, todos)).toEqual([
-        { clienteId: 'B', ordemNaRota: 1 }, { clienteId: 'X1', ordemNaRota: 2 },
-        { clienteId: 'X2', ordemNaRota: 3 }, { clienteId: 'A', ordemNaRota: 4 },
-      ])
+      expect(arrastar(bloco, 1, 0, todos)).toEqual([n('B', 1), n('X1', 2), n('X2', 3), n('A', 4)])
     })
 
-    it('dois clientes no mesmo número sobem juntos', () => {
-      const bloco = [fixo('A', 1, 25), fixo('P', 2, 26), fixo('Q', 3, 26), fixo('M', 4, 40)]
-      expect(arrastar(bloco, 3, 1)).toEqual([
-        { clienteId: 'M', ordemNaRota: 26 }, { clienteId: 'P', ordemNaRota: 27 }, { clienteId: 'Q', ordemNaRota: 27 },
-      ])
+    it('os que dividem um número sobem juntos, cada um com o seu desempate; o arrastado perde o dele', () => {
+      const bloco = [
+        fixo('A', 1, 25), fixo('P', 2, 26, { desempateNaRota: 1 }), fixo('Q', 3, 26, { desempateNaRota: 2 }),
+        fixo('M', 4, 40, { desempateNaRota: 3 }),
+      ]
+      expect(arrastar(bloco, 3, 1)).toEqual([n('M', 26), n('P', 27, null, 1), n('Q', 27, null, 2)])
     })
 
-    it('não grava o arrastado que já tem o número que receberia', () => {
-      const bloco = [fixo('W', 1, 4), fixo('X', 2, 5), fixo('M', 3, 5)]
-      const numeros = arrastar(bloco, 2, 1)
-      expect(numeros).toEqual([{ clienteId: 'X', ordemNaRota: 6 }])
-      expect(ordem(aplicarNumeros(bloco, numeros))).toEqual(['W', 'M', 'X'])
+    it('o empurrão leva o grupo inteiro, e não mistura dois grupos: 3, 3.1 e 3.2 viram 4, 4.1 e 4.2, e o 4.1 vira 5.1', () => {
+      const bloco = [fixo('A', 1, 2), fixo('B', 2, 3), fixo('M', 9, 9)]
+      const todos = [
+        ...bloco, sub('C', 3, 3, 1), sub('D', 4, 3, 2, { desempateNaRota: 1 }), sub('E', 5, 4, 1), fixo('F', 6, 5),
+      ]
+      const numeros = arrastar(bloco, 2, 1, todos)
+      expect(numeros).toEqual([n('M', 3), n('B', 4), n('C', 4, 1), n('D', 4, 2, 1), n('E', 5, 1), n('F', 6)])
+      expect(ordem(aplicarNumeros(todos, numeros))).toEqual(['A', 'M', 'B', 'C', 'D', 'E', 'F'])
     })
   })
 
   describe('limite de 9999', () => {
     it('9999 pode ser o número livre', () => {
-      expect(arrastar([fixo('M', 1, 10), fixo('A', 2, 9998)], 0, 1)).toEqual([{ clienteId: 'M', ordemNaRota: 9999 }])
+      expect(arrastar([fixo('M', 1, 10), fixo('A', 2, 9998)], 0, 1)).toEqual([n('M', 9999)])
     })
 
     it('depois do 9999 não há número: null, para a tela avisar', () => {
@@ -806,12 +868,180 @@ describe('numerosDoArraste', () => {
 
     it('o deslocamento pode chegar a 9999', () => {
       const bloco = [fixo('S', 1), fixo('A', 2, 9997), fixo('B', 3, 9998)]
-      expect(arrastar(bloco, 0, 1)).toEqual([{ clienteId: 'S', ordemNaRota: 9998 }, { clienteId: 'B', ordemNaRota: 9999 }])
+      expect(arrastar(bloco, 0, 1)).toEqual([n('S', 9998), n('B', 9999)])
     })
 
     it('deslocamento que passaria de 9999: null, para a tela avisar', () => {
       const bloco = [fixo('S', 1), fixo('A', 2, 9997), fixo('B', 3, 9998)]
       expect(arrastar(bloco, 0, 1, [...bloco, fixo('C', 4, 9999)])).toBeNull()
+    })
+  })
+
+  describe('empate: o mesmo número completo', () => {
+    it('três com o 3: o último solto acima do primeiro fica em primeiro, e os três continuam com 3', () => {
+      const bloco = [fixo('A', 1, 3), fixo('B', 2, 3), fixo('C', 3, 3)]
+      const numeros = arrastar(bloco, 2, 0)
+      expect(numeros).toEqual([n('C', 3, null, 1), n('A', 3, null, 2), n('B', 3, null, 3)])
+      expect(ordem(aplicarNumeros(bloco, numeros))).toEqual(['C', 'A', 'B'])
+    })
+
+    it('devolve só quem mudou', () => {
+      const bloco = [
+        fixo('A', 1, 3, { desempateNaRota: 1 }), fixo('B', 2, 3, { desempateNaRota: 2 }), fixo('C', 3, 3, { desempateNaRota: 3 }),
+      ]
+      const numeros = arrastar(bloco, 2, 1)
+      expect(numeros).toEqual([n('C', 3, null, 2), n('B', 3, null, 3)])
+      expect(ordem(aplicarNumeros(bloco, numeros))).toEqual(['A', 'C', 'B'])
+    })
+
+    it('com o de cima igual, entra logo depois dele, mesmo que o de baixo também seja igual', () => {
+      const bloco = [
+        fixo('A', 1, 3, { desempateNaRota: 1 }), fixo('B', 2, 3, { desempateNaRota: 2 }), fixo('C', 3, 3, { desempateNaRota: 3 }),
+      ]
+      expect(arrastar(bloco, 0, 1)).toEqual([n('B', 3, null, 1), n('A', 3, null, 2)])
+    })
+
+    it('os iguais de outros dias entram na conta, e quem não é do bloco também ganha desempate', () => {
+      const bloco = [fixo('A', 1, 3, { desempateNaRota: 1 }), fixo('C', 3, 3, { desempateNaRota: 3 })]
+      const todos = [...bloco, fixo('X', 2, 3, { desempateNaRota: 2 })]
+      const numeros = arrastar(bloco, 1, 0, todos)
+      expect(numeros).toEqual([n('C', 3, null, 1), n('A', 3, null, 2), n('X', 3, null, 3)])
+      expect(ordem(aplicarNumeros(todos, numeros))).toEqual(['C', 'A', 'X'])
+    })
+
+    it('quem não é igual, solto entre dois iguais, ganha o número deles e entra entre os dois', () => {
+      const bloco = [fixo('A', 1, 5), fixo('B', 2, 5), fixo('M', 3, 9, { desempateNaRota: 4 })]
+      const numeros = arrastar(bloco, 2, 1)
+      expect(numeros).toEqual([n('A', 5, null, 1), n('M', 5, null, 2), n('B', 5, null, 3)])
+      expect(ordem(aplicarNumeros(bloco, numeros))).toEqual(['A', 'M', 'B'])
+    })
+
+    it('com o de cima diferente e o de baixo igual, entra logo antes do de baixo', () => {
+      const bloco = [fixo('U', 1, 2), fixo('A', 2, 5), fixo('M', 3, 5)]
+      const numeros = arrastar(bloco, 2, 1)
+      expect(numeros).toEqual([n('M', 5, null, 1), n('A', 5, null, 2)])
+      expect(ordem(aplicarNumeros(bloco, numeros))).toEqual(['U', 'M', 'A'])
+    })
+
+    it('o arrastado igual a um vizinho fica junto dele, mesmo que o outro vizinho tenha outro número', () => {
+      expect(arrastar([fixo('A', 1, 5), fixo('M', 2, 5), fixo('B', 3, 6)], 1, 0)).toEqual([n('M', 5, null, 1), n('A', 5, null, 2)])
+      expect(arrastar([fixo('M', 1, 5), fixo('A', 2, 5), fixo('B', 3, 6)], 0, 1)).toEqual([n('A', 5, null, 1), n('M', 5, null, 2)])
+    })
+
+    it('vale para o número com subnúmero: o número completo inteiro tem que ser igual', () => {
+      expect(arrastar([sub('A', 1, 1, 2), sub('B', 2, 1, 2)], 1, 0)).toEqual([n('B', 1, 2, 1), n('A', 1, 2, 2)])
+    })
+
+    it('arquivado não entra entre os iguais', () => {
+      const bloco = [fixo('A', 1, 3), fixo('B', 2, 3)]
+      const todos = [...bloco, fixo('Z', 3, 3, { arquivado: true, desempateNaRota: 1 })]
+      expect(arrastar(bloco, 1, 0, todos)).toEqual([n('B', 3, null, 1), n('A', 3, null, 2)])
+    })
+
+    it('até 999 iguais; com 1000, null', () => {
+      const cheio = iguais(999, 3)
+      const numeros = arrastar([cheio[0], cheio[1], cheio[998]], 2, 0, cheio)
+      expect(numeros).toHaveLength(999)
+      expect(numeros?.[0]).toEqual(n('I999', 3, null, 1))
+      expect(numeros?.[998]).toEqual(n('I998', 3, null, 999))
+
+      const demais = iguais(1000, 3)
+      expect(arrastar([demais[0], demais[1], demais[999]], 2, 0, demais)).toBeNull()
+    })
+  })
+
+  describe('de cima com subnúmero: entra no grupo dele', () => {
+    it('ganha o menor subnúmero livre entre o de cima e o de baixo do mesmo grupo', () => {
+      const bloco = [sub('A', 1, 1, 1), sub('B', 2, 1, 5), fixo('M', 3, 9)]
+      const numeros = arrastar(bloco, 2, 1)
+      expect(numeros).toEqual([n('M', 1, 2)])
+      expect(ordem(aplicarNumeros(bloco, numeros))).toEqual(['A', 'M', 'B'])
+      expect(arrastar(bloco, 2, 1, [...bloco, sub('X', 4, 1, 2)])).toEqual([n('M', 1, 3)])
+    })
+
+    it('o de baixo de outro grupo não limita', () => {
+      expect(arrastar([sub('A', 1, 1, 1), fixo('B', 2, 2), fixo('M', 3, 9)], 2, 1)).toEqual([n('M', 1, 2)])
+    })
+
+    it('sem buraco, fica com o do de cima + 1, e os seguintes do grupo sobem até o buraco, cada um com o seu desempate', () => {
+      const bloco = [sub('A', 1, 1, 1), sub('B', 2, 1, 2), fixo('M', 3, 9, { desempateNaRota: 4 })]
+      const todos = [...bloco, sub('C', 4, 1, 3, { desempateNaRota: 2 }), sub('D', 5, 1, 5)]
+      const numeros = arrastar(bloco, 2, 1, todos)
+      expect(numeros).toEqual([n('M', 1, 2), n('B', 1, 3), n('C', 1, 4, 2)])
+      expect(ordem(aplicarNumeros(todos, numeros))).toEqual(['A', 'M', 'B', 'C', 'D'])
+    })
+
+    it('quem divide o subnúmero sobe junto', () => {
+      const bloco = [sub('A', 1, 1, 1), sub('P', 2, 1, 2), fixo('M', 3, 9)]
+      expect(arrastar(bloco, 2, 1, [...bloco, sub('Q', 4, 1, 2)])).toEqual([n('M', 1, 2), n('P', 1, 3), n('Q', 1, 3)])
+    })
+
+    it('o empurrão não passa para outro grupo', () => {
+      const bloco = [sub('A', 1, 1, 1), sub('B', 2, 1, 2), fixo('M', 3, 9)]
+      expect(arrastar(bloco, 2, 1, [...bloco, sub('X', 4, 2, 3)])).toEqual([n('M', 1, 2), n('B', 1, 3)])
+    })
+
+    it('999 pode ser o livre; depois do 999, null', () => {
+      expect(arrastar([sub('A', 1, 1, 998), fixo('B', 2, 2), fixo('M', 3, 9)], 2, 1)).toEqual([n('M', 1, 999)])
+      expect(arrastar([sub('A', 1, 1, 999), fixo('B', 2, 2), fixo('M', 3, 9)], 2, 1)).toBeNull()
+    })
+
+    it('o empurrão pode chegar a 999, e passar dele é null', () => {
+      const bloco = [sub('A', 1, 1, 997), sub('B', 2, 1, 998), fixo('M', 3, 9)]
+      expect(arrastar(bloco, 2, 1)).toEqual([n('M', 1, 998), n('B', 1, 999)])
+      expect(arrastar(bloco, 2, 1, [...bloco, sub('C', 4, 1, 999)])).toBeNull()
+    })
+  })
+
+  describe('de baixo com subnúmero e de cima sem: antes do grupo de baixo', () => {
+    it('sem ninguém em cima, usa o menor inteiro livre antes do grupo', () => {
+      const bloco = [sub('A', 1, 3, 1), sub('B', 2, 3, 2), fixo('M', 3, 9)]
+      const numeros = arrastar(bloco, 2, 0)
+      expect(numeros).toEqual([n('M', 1)])
+      expect(ordem(aplicarNumeros(bloco, numeros))).toEqual(['M', 'A', 'B'])
+      expect(arrastar(bloco, 2, 0, [...bloco, fixo('X', 4, 1)])).toEqual([n('M', 2)])
+    })
+
+    it('um inteiro só com subnúmeros não está livre; sem inteiro nem subnúmero livre, empurra o grupo de baixo', () => {
+      const bloco = [sub('A', 1, 3, 1), sub('B', 2, 3, 2), fixo('M', 3, 9)]
+      const todos = [...bloco, fixo('X', 4, 1), sub('Y', 5, 2, 4)]
+      const numeros = arrastar(bloco, 2, 0, todos)
+      expect(numeros).toEqual([n('M', 3, 1), n('A', 3, 2), n('B', 3, 3)])
+      expect(ordem(aplicarNumeros(todos, numeros))).toEqual(['X', 'Y', 'M', 'A', 'B'])
+    })
+
+    it('com o inteiro do grupo em cima, ganha o maior subnúmero livre abaixo do de baixo', () => {
+      const bloco = [fixo('G', 1, 3), sub('A', 2, 3, 4), fixo('M', 3, 9)]
+      const numeros = arrastar(bloco, 2, 1)
+      expect(numeros).toEqual([n('M', 3, 3)])
+      expect(ordem(aplicarNumeros(bloco, numeros))).toEqual(['G', 'M', 'A'])
+      expect(arrastar(bloco, 2, 1, [...bloco, sub('X', 4, 3, 3)])).toEqual([n('M', 3, 2)])
+    })
+
+    it('com um inteiro menor em cima, um inteiro livre no meio vale antes do grupo', () => {
+      const bloco = [fixo('U', 1, 1), sub('A', 2, 4, 1), fixo('M', 3, 9)]
+      expect(arrastar(bloco, 2, 1)).toEqual([n('M', 2)])
+      expect(arrastar(bloco, 2, 1, [...bloco, fixo('X', 4, 2), fixo('Y', 5, 3)])).toEqual([n('M', 4, 1), n('A', 4, 2)])
+    })
+
+    it('sem buraco, fica com o subnúmero do de baixo, e ele e os seguintes sobem, cada um com o seu desempate', () => {
+      const bloco = [fixo('G', 1, 3), sub('A', 2, 3, 1), fixo('M', 3, 9)]
+      const todos = [...bloco, sub('C', 4, 3, 2, { desempateNaRota: 1 }), sub('D', 5, 3, 4)]
+      const numeros = arrastar(bloco, 2, 1, todos)
+      expect(numeros).toEqual([n('M', 3, 1), n('A', 3, 2), n('C', 3, 3, 1)])
+      expect(ordem(aplicarNumeros(todos, numeros))).toEqual(['G', 'M', 'A', 'C', 'D'])
+    })
+
+    it('o empurrão pode chegar a 999, e passar dele é null', () => {
+      const ocupados = [fixo('X', 1, 1), fixo('Y', 2, 2)]
+      const quase = grupo(998, 3)
+      const numeros = arrastar([quase[0], fixo('M', 3, 9)], 1, 0, [...ocupados, ...quase, fixo('M', 3, 9)])
+      expect(numeros).toHaveLength(999)
+      expect(numeros?.[0]).toEqual(n('M', 3, 1))
+      expect(numeros?.[998]).toEqual(n('G998', 3, 999))
+
+      const cheio = grupo(999, 3)
+      expect(arrastar([cheio[0], fixo('M', 3, 9)], 1, 0, [...ocupados, ...cheio, fixo('M', 3, 9)])).toBeNull()
     })
   })
 
@@ -824,21 +1054,26 @@ describe('numerosDoArraste', () => {
 
     it('sem número solto logo acima do primeiro numerado ganha número e desloca', () => {
       const numeros = arrastar(bloco, 0, 2)
-      expect(numeros).toEqual([{ clienteId: 'S1', ordemNaRota: 1 }, { clienteId: 'A', ordemNaRota: 2 }])
+      expect(numeros).toEqual([n('S1', 1), n('A', 2)])
       expect(ordem(aplicarNumeros(bloco, numeros))).toEqual(['S2', 'S3', 'S1', 'A', 'B'])
     })
 
     it('sem número solto entre numerados ganha o número entre eles', () => {
-      expect(arrastar(bloco, 0, 3)).toEqual([{ clienteId: 'S1', ordemNaRota: 2 }])
+      expect(arrastar(bloco, 0, 3)).toEqual([n('S1', 2)])
     })
 
     it('sem número solto no fim ganha o seguinte do último', () => {
-      expect(arrastar(bloco, 0, 4)).toEqual([{ clienteId: 'S1', ordemNaRota: 10 }])
+      expect(arrastar(bloco, 0, 4)).toEqual([n('S1', 10)])
+    })
+
+    it('sem número solto entre dois iguais ganha o número deles e o desempate do meio', () => {
+      const comIguais = [fixo('S1', 1), fixo('A', 2, 4), fixo('B', 3, 4)]
+      expect(arrastar(comIguais, 0, 1)).toEqual([n('A', 4, null, 1), n('S1', 4, null, 2), n('B', 4, null, 3)])
     })
 
     it.each([0, 1, 2, 3])('numerado solto no grupo sem número vai para a primeira posição numerada (para %i)', (para) => {
       const numeros = arrastar(bloco, 4, para)
-      expect(numeros).toEqual([{ clienteId: 'B', ordemNaRota: 1 }, { clienteId: 'A', ordemNaRota: 2 }])
+      expect(numeros).toEqual([n('B', 1), n('A', 2)])
       expect(ordem(aplicarNumeros(bloco, numeros))).toEqual(['S1', 'S2', 'S3', 'B', 'A'])
     })
 
@@ -853,7 +1088,7 @@ describe('numerosDoArraste', () => {
     it('bloco só de sem número: o arrastado para o fim ganha o menor livre de todos', () => {
       const lista = [fixo('S1', 1), fixo('S2', 2)]
       const numeros = arrastar(lista, 0, 1, [...lista, fixo('X', 3, 1), fixo('Y', 4, 2)])
-      expect(numeros).toEqual([{ clienteId: 'S1', ordemNaRota: 3 }])
+      expect(numeros).toEqual([n('S1', 3)])
       expect(ordem(aplicarNumeros(lista, numeros))).toEqual(['S2', 'S1'])
     })
   })

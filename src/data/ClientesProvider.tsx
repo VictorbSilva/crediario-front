@@ -77,6 +77,8 @@ function paraCliente(documento: QueryDocumentSnapshot<DocumentData>): Cliente {
     ordemPorDia: dados.ordemPorDia,
     ordemDoDia: dados.ordemDoDia,
     ordemNaRota: dados.ordemNaRota,
+    subOrdemNaRota: dados.subOrdemNaRota,
+    desempateNaRota: dados.desempateNaRota,
     ultimaMarca: dados.ultimaMarca,
     ultimaMarcaEm: dados.ultimaMarcaEm,
     ultimoVisitado: dados.ultimoVisitado,
@@ -293,17 +295,21 @@ export function ClientesProvider({ children }: Readonly<{ children: ReactNode }>
   )
 
   // Um arraste pode empurrar vários clientes: vai tudo num lote só, ou nada entra, para a rota
-  // não ficar com metade dos números deslocados. `null` apaga o campo com `deleteField()`,
-  // porque a regra recusa 0 e null.
+  // não ficar com metade dos números deslocados. Os três campos vão no mesmo update, e `null`
+  // apaga o campo com `deleteField()`, porque a regra recusa 0 e null. Sem `ordemNaRota`, os três
+  // saem: a regra recusa subnúmero e desempate sozinhos (armadilhas.md, "Sub-ordem e desempate").
   const definirOrdensNaRota = useCallback(
     (alteracoes: AlteracaoDeOrdemNaRota[]) => {
       if (!businessId || alteracoes.length === 0) return
 
       const dispositivo = identificarDispositivo()
       const lote = writeBatch(db)
-      for (const { clienteId, ordemNaRota } of alteracoes) {
+      for (const { clienteId, ordemNaRota, subOrdemNaRota, desempateNaRota } of alteracoes) {
+        const semNumero = ordemNaRota === null
         lote.update(doc(db, 'businesses', businessId, 'clients', clienteId), {
-          ordemNaRota: ordemNaRota === null ? deleteField() : ordemNaRota,
+          ordemNaRota: semNumero ? deleteField() : ordemNaRota,
+          subOrdemNaRota: semNumero || subOrdemNaRota === null ? deleteField() : subOrdemNaRota,
+          desempateNaRota: semNumero || desempateNaRota === null ? deleteField() : desempateNaRota,
           atualizadoEm: serverTimestamp(),
           atualizadoPor: dispositivo,
         })

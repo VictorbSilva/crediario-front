@@ -383,10 +383,12 @@ mesmo vale para `desempateNaRota`. A ordem entre eles é o código que decide.
 > **AVISO**
 > **Tirar o número de um cliente é apagar os três campos na mesma escrita.** Um update que apaga
 > só o `ordemNaRota` e deixa `subOrdemNaRota` ou `desempateNaRota` é recusado, e offline essa
-> recusa chega horas depois. Em 01/12/2026, o código que tira o número
-> (`src/data/ClientesProvider.tsx`) apaga só o `ordemNaRota`, e o app anterior nos aparelhos
-> também. Os dois funcionam enquanto nenhum cliente tem os campos novos, e passam a ser recusados
-> no cliente que tiver um deles.
+> recusa chega horas depois. Desde a tarefa S2 (01/12/2026), `definirOrdensNaRota`
+> (`src/data/ClientesProvider.tsx`) manda os três campos em todo update, e `ordemNaRota` `null`
+> apaga os três. **O app anterior nos aparelhos ainda apaga só o `ordemNaRota`:** ele funciona
+> enquanto o cliente não tem os campos novos, e é recusado no cliente que tiver um deles. Ele
+> também não conhece o subnúmero: um arraste nele grava só o inteiro e deixa o subnúmero e o
+> desempate que o cliente já tinha.
 
 O teste `recusa <campo> fracionário (1.5), mesmo com ordemNaRota` é o único que guarda o
 `is int` de cada campo. `'1'` e `null` continuam negados sem ele, por acidente, como acontece
@@ -964,12 +966,15 @@ continuam `atrasado` e `inicioDosAtrasados`.
 
 > **AVISO**
 > **Os números de um arraste vão num único `writeBatch`.** `definirOrdensNaRota` recebe o
-> retorno de `numerosDoArraste` e grava, em cada cliente, `ordemNaRota`, `atualizadoEm` e
-> `atualizadoPor` (os dois últimos exigidos pela regra do cliente), num lote só, mesmo quando é
-> um cliente só. Um arraste sem buraco desloca vários clientes, inclusive de outros dias: gravar
-> só parte deixaria dois clientes com o mesmo número. `null` vira `deleteField()`, porque a
-> regra recusa `0` e `null` (ver "Ordem fixa na rota", na seção de `firestore.rules`). Sem
-> `await`, com `.catch()` empilhando "Não foi possível salvar a nova ordem da rota." em `falhas`.
+> retorno de `numerosDoArraste` e grava, em cada cliente, `ordemNaRota`, `subOrdemNaRota`,
+> `desempateNaRota`, `atualizadoEm` e `atualizadoPor` (os dois últimos exigidos pela regra do
+> cliente), num lote só, mesmo quando é um cliente só. Um arraste sem buraco desloca vários
+> clientes, inclusive de outros dias, e um arraste entre iguais renumera o desempate de todos os
+> iguais: gravar só parte deixaria a ordem pela metade, com dois clientes no mesmo número sem
+> querer ou um bairro misturado com o seguinte. `null` vira `deleteField()`, porque a regra
+> recusa `0` e `null`, e `ordemNaRota` `null` apaga os três, porque a regra recusa subnúmero e
+> desempate sem ele (ver "Ordem fixa na rota", na seção de `firestore.rules`). Sem `await`, com
+> `.catch()` empilhando "Não foi possível salvar a nova ordem da rota." em `falhas`.
 >
 > `ordemPorDia` e `ordemDoDia` não são mais lidos para a ordem nem gravados por este app.
 > Continuam no tipo `Cliente`, no backup e na regra, porque aparelhos com o app anterior ainda
@@ -1005,9 +1010,26 @@ da rota": sem ela, o dono acharia que ajustou só uma data. Até 30/11 a ordem e
 os meses"; isso deixou de valer.
 
 **"Não cabe mais número nesta posição. Libere números em outros clientes."** aparece quando
-`numerosDoArraste` devolve `null` (a conta passaria de 9999), e some no arraste seguinte. O `[]`
-de "nada muda" não avisa nada. **No dia do deploy ninguém tem número**, então todos aparecem no
-grupo sem número, pelo número do cliente; é esperado, e o dono numera aos poucos.
+`numerosDoArraste` devolve `null` (a conta passaria de 9999, de 999 no subnúmero ou de 999
+iguais), e some no arraste seguinte. O `[]` de "nada muda" não avisa nada. **No dia do deploy
+ninguém tem número**, então todos aparecem no grupo sem número, pelo número do cliente; é
+esperado, e o dono numera aos poucos.
+
+**Número repetido é permitido, e a tela não avisa (pedido do dono em 01/12/2026).** Isso revogou
+a decisão de 30/11/2026 de número único: saíram o erro "O número X já é de Fulana" no balão, a
+pill "Número repetido" do card (`numerosRepetidos` e a prop `repetido` de `ParadaDaRota`) e o
+aviso de lista não sincronizada no balão, que só existia para a conferência de repetido. A
+sugestão do balão continua só com a lista `confiavel`. O botão do card mostra
+`formatarOrdemNaRota` ("1", "1.1"), e o `aria-label` usa o mesmo texto.
+
+> **AVISO**
+> **O balão grava só o que `lerOrdemNaRota` devolve, nunca `Number(texto)`.** "2.5" é
+> `{ ordemNaRota: 2, subOrdemNaRota: 5 }`; `Number('2.5')` daria 2,5, que a regra recusa, e
+> offline essa recusa chega horas depois, longe de quem digitou. A vírgula vale como ponto
+> ("1,1"), porque o teclado do iPhone em português mostra vírgula. Texto que não é lido nunca
+> tira o número: só o campo vazio e "Tirar o número" mandam `ordemNaRota` `null`. Quando o número
+> completo muda, o desempate vai a `null`, e o cliente entra no fim dos iguais; sem mudança,
+> nada é gravado, mesmo escrito de outro jeito (" 3,1 " para quem já tem 3.1).
 
 **A grade de 7 colunas cabe em 375 px.** Cada célula tem `min-h-11` e nenhuma largura
 mínima; com o recuo da página e `gap-1.5`, sobram cerca de 44 px por coluna, o bastante para
@@ -1578,8 +1600,9 @@ anterior.
 ## src/lib/rotas.ts
 
 Os dias da rota são configurados por **dia do mês**, e a ordem é um número fixo por cliente
-(`ordemNaRota`, desde 30/11/2026). Os fatos pertencem ao cliente: `diasDeVisita`, `rotaDesde`,
-`ordemNaRota` e as marcas de visita. Este módulo usa o tipo
+(`ordemNaRota`, desde 30/11/2026, com `subOrdemNaRota` e `desempateNaRota` desde 01/12/2026). Os
+fatos pertencem ao cliente: `diasDeVisita`, `rotaDesde`, os três campos da ordem e as marcas de
+visita. Este módulo usa o tipo
 estrutural `ClienteNaRota`, sem Firestore ou tela, e devolve alterações para quem grava.
 `montarDiasDeVisita` aceita apenas inteiros de 1 a 31 sem repetição e ordena uma cópia.
 
@@ -1588,7 +1611,7 @@ o menor dia configurado cuja `dataDaVisita` coincide com a data pedida; `rotaDaD
 esse dia. Se 30 e 31 caem juntos, o cliente entra uma vez, com dia 30; um cliente só do dia 31
 continua com dia 31. `contagemPorData` também conta cada cliente uma única vez em cada data.
 
-- **Ordem inválida:** a defesa contra `ordemPorDia` e `ordemDoDia` inválidos saiu com eles, em 30/11/2026. `ordemNaRota` não tem defesa equivalente: a regra só aceita inteiro de 1 a 9999, e o app só grava o que `numerosDoArraste` devolve.
+- **Ordem inválida:** a defesa contra `ordemPorDia` e `ordemDoDia` inválidos saiu com eles, em 30/11/2026. `ordemNaRota`, `subOrdemNaRota` e `desempateNaRota` não têm defesa equivalente: a regra só aceita inteiro de 1 a 9999 no primeiro e de 1 a 999 nos outros dois, só junto com `ordemNaRota`, e o app só grava o que `numerosDoArraste` e `lerOrdemNaRota` devolvem.
 - **Índice inválido:** `de` e `para` precisam ser inteiros de 0 a `bloco.length - 1`; fora disso, `numerosDoArraste` devolve `[]`, evitando escrita indevida por erro do handler.
 - **Visita futura:** `visitadoAte` ignora `ultimoVisitado > hoje` em `estadoNaRota`, `marcarVisitado` e `desmarcar`, para o relógio adiantado não esconder o cliente nem levar a data futura para `visitadoAnterior`.
 - **Limitação aceita:** Ausente → Visitado → Desmarcar perde a marca de Ausente; ela é informativa e sua perda não altera pendência nem rota, então o modelo de desfazer de um nível permanece.
@@ -1644,34 +1667,84 @@ desde 05/10 com dia 5; um cliente só com cobrança em 13/10 fica fora até aman
 
 **A ordem é fixa por número (decisão do Victor em 30/11/2026).** `compararPorOrdemNaRota` põe
 primeiro os clientes sem `ordemNaRota`, pelo `numero`, e depois os numerados, pelo número na
-rota e, no empate, pelo `numero`. A ordem não é recalculada por endereço ou nome. `rotaDeHojeFixa`
-separa dois blocos por `estado.atrasado`, os do dia e depois os atrasados, ordena cada um assim e
-devolve `inicioDosAtrasados` (-1 sem atrasado). `rotaDaDataFixa` e `cobrancasDaDataFixa` usam a
-mesma ordem. As funções não modificam as listas nem os clientes recebidos.
+rota. No mesmo `ordemNaRota`, o sem subnúmero vem antes dos com subnúmero, e estes vão pelo
+subnúmero como inteiro: 1, 1.1, 1.2, …, 1.9, 1.10, 2. No mesmo número completo (inteiro e
+subnúmero), vale o `desempateNaRota` crescente, quem não tem por último, e depois o `numero`. A
+ordem não é recalculada por endereço ou nome. `rotaDeHojeFixa` separa dois blocos por
+`estado.atrasado`, os do dia e depois os atrasados, ordena cada um assim e devolve
+`inicioDosAtrasados` (-1 sem atrasado). `rotaDaDataFixa` e `cobrancasDaDataFixa` usam a mesma
+ordem. As funções não modificam as listas nem os clientes recebidos.
+
+**Subnúmero e número repetido (pedido do dono em 01/12/2026, tarefa S2).** "1.1" é
+`{ ordemNaRota: 1, subOrdemNaRota: 1 }`: o 1 é o bairro e o 1 depois do ponto é o cliente dentro
+dele. Um **grupo** é um `ordemNaRota` com seus subnúmeros. Números podem se repetir entre
+clientes, com ou sem subnúmero; isso revogou o número único de 30/11/2026. `desempateNaRota` é
+interno: o dono não vê nem digita, e ele só ordena clientes com o mesmo número completo.
+
+- `lerOrdemNaRota(texto)` aceita, depois de `trim`, `^\d{1,4}([.,][1-9]\d{0,2})?$`: vírgula vale
+  como ponto (teclado do iPhone), e depois do ponto não há zero à esquerda, para "1.01" não ser
+  um segundo jeito de escrever 1.1. `formatarOrdemNaRota` escreve "1", "1.1" ou "" sem número.
+- `erroDaOrdemNaRota(texto)` não recebe mais a lista: vazio é "sem número" e não dá erro, e
+  número de outro cliente não é erro. As mensagens, nesta ordem: "Use um número como 3 ou 3.1"
+  (não tem a forma de número), "Entre 1 e 9999", "Depois do ponto, de 1 a 999", e de novo "Use um
+  número como 3 ou 3.1" para o que tem forma de número mas não é lido ("1.01", "00012"). **O
+  diagnóstico usa uma forma mais solta que a de `lerOrdemNaRota`** (decisão do Victor em
+  01/12/2026): pela forma estrita, "10000", "1.0" e "1.1000" não casariam, e "Entre 1 e 9999" e
+  "Depois do ponto" quase nunca apareceriam. O teste `o que não dá erro é sempre o que
+  lerOrdemNaRota lê` amarra as duas formas.
+- `sugestaoDeOrdemNaRota` continua: o maior `ordemNaRota` dos não arquivados + 1, sem subnúmero.
 
 **O arraste muda o número: `numerosDoArraste(bloco, de, para, todos)`.** `bloco` é o bloco
-visível, já ordenado; `todos` entra porque o número é único entre todos os não arquivados
-(arquivado não ocupa número, como na unicidade do `numero`).
+visível, já ordenado; `todos` entra porque livre, ocupado e os iguais valem entre todos os não
+arquivados, de qualquer bloco ou dia, e **precisa conter o bloco** (a tela passa `clientes`).
+Arquivado não ocupa número. Cada item do retorno traz os três campos como devem ficar, e
+`null` apaga o campo. Depois de mover, contam o vizinho numerado de cima (U) e o de baixo (L).
 
 - Ninguém é solto no meio do grupo sem número: um numerado solto ali vai para a primeira
   posição numerada (sem nenhuma, o fim do bloco), e um sem número solto ali devolve `[]`. Se o
   encaixe devolve o item ao lugar de origem, também `[]`.
-- Com inteiro livre estritamente entre o vizinho numerado de cima (ou 0) e o de baixo (ou
-  infinito), o arrastado fica com o menor. O número atual do próprio arrastado conta como livre.
-- Sem inteiro livre, o arrastado fica com `anterior + 1`, e quem ocupa `anterior + 1`,
-  `anterior + 2`… em sequência, em todos os clientes e não só no bloco, sobe um número até o
-  primeiro buraco. Exemplo: 25, 26, 27, 28, 30, e o arrastado vai para depois do 25: ele vira 26,
-  e os de 26, 27 e 28 viram 27, 28 e 29. Dois clientes no mesmo número sobem juntos.
-- Se a conta passaria de 9999, devolve `null`, e a tela avisa. `[]` quer dizer "nada muda".
+- **Empate, antes de tudo.** Se o arrastado já tem o número completo de U ou de L, ou se U e L
+  têm o mesmo número completo, o arrastado fica com esse número N. Entre todos os não arquivados
+  com N, na ordem atual, ele vai logo depois de U, se U tem N, senão logo antes de L, e todos
+  ganham `desempateNaRota` 1, 2, 3… nessa ordem. Volta só quem mudou. Mais de 999 iguais: `null`.
+  É o arraste entre iguais que o dono pediu: três clientes com 3 continuam com 3, na ordem nova.
+- **U com subnúmero (grupo g):** o arrastado entra no grupo g, com o menor subnúmero livre maior
+  que o de U e menor que o de L, quando L também é do grupo g. Sem buraco, fica com o de U + 1, e
+  os subnúmeros seguintes do grupo sobem um, em sequência, até o primeiro buraco. O empurrão
+  nunca passa para outro grupo.
+- **U sem subnúmero e L com subnúmero (grupo g):** se houver um inteiro livre estritamente entre U
+  (ou 0) e g, o arrastado fica com o menor deles, sem subnúmero (decisão do Victor em
+  01/12/2026). Senão entra no grupo g antes de L, com o maior subnúmero livre menor que o de L; sem
+  buraco, fica com o subnúmero de L, e L e os seguintes do grupo sobem um.
+- **Vizinhos sem subnúmero:** com inteiro livre estritamente entre U (ou 0) e L (ou infinito), o
+  arrastado fica com o menor. Sem inteiro livre, fica com o de U + 1, e quem ocupa os inteiros
+  seguintes, em sequência e em todos os clientes, sobe um até o primeiro buraco, **com o grupo
+  inteiro**: 3, 3.1 e 3.2 viram 4, 4.1 e 4.2. Exemplo: 25, 26, 27, 28, 30, e o arrastado vai
+  para depois do 25: ele vira 26, e os de 26, 27 e 28 viram 27, 28 e 29.
+- **Um inteiro está ocupado quando qualquer cliente do grupo o usa, com ou sem subnúmero**
+  (decisão do Victor em 01/12/2026). Pela leitura literal, "número completo", o inteiro 4 de um
+  grupo só com 4.1 e 4.2 estaria livre: o arrastado viraria o "4" desse bairro, e o empurrão
+  levaria 3.1 e 3.2 para cima do 4.1 e do 4.2 que já existiam, juntando dois bairros.
+- "Livre" e "ocupado" contam todos os clientes com aquele número, repetidos inclusive: quem sobe
+  no empurrão sobe com todos os que dividem o número. O número atual do próprio arrastado conta
+  como livre.
+- Quando o número completo do arrastado muda, ele perde o `desempateNaRota`; quem sobe no
+  empurrão leva o seu junto. O arrastado com subnúmero que cai entre inteiros perde o subnúmero.
+- Se a conta passaria de 9999, ou de 999 no subnúmero, devolve `null`, e a tela avisa. `[]` quer
+  dizer "nada muda".
 - **Num bloco só de sem número, quem vai para o fim ganha número.** O fim do bloco conta como a
   primeira posição numerada: no dia do deploy, arrastar alguém para o fim da rota dá a ele o menor
   número livre (1, se ninguém tiver). É o que deixa o cliente onde ele foi solto.
-- **Limitação aceita:** com dois vizinhos no mesmo número (repetido), soltar entre eles dá
-  `anterior + 1`, e o arrastado fica depois dos dois, não entre eles. Repetido só nasce de dois
-  aparelhos offline, e a tela avisa (tarefa O4).
 
-`erroDaOrdemNaRota`, `sugestaoDeOrdemNaRota` e `numerosRepetidos` também ignoram os arquivados.
-Em `erroDaOrdemNaRota`, vazio é "sem número" e não dá erro.
+Duas mutações sobrevivem aos testes de propósito, porque não mudam o resultado com `todos`
+contendo o bloco: `livre < limite` virar `<=` no grupo, e `inteiro < grupo` virar `<=` antes do
+grupo. Nos dois casos o valor do limite é sempre ocupado pelo próprio L. Verificado à mão em
+01/12/2026, com outras 36 mutações mortas.
+
+**O que deixou de valer em 01/12/2026:** o número único (tarefa O4), `numerosRepetidos`, a
+conferência de número usado em `erroDaOrdemNaRota` ("O número X já é de Fulana"), a mensagem
+"Só número inteiro" e a limitação de soltar entre dois vizinhos repetidos, que dava U + 1 e
+deixava o arrastado depois dos dois.
 
 **O que deixou de valer em 30/11/2026:** `ordemPorDia` (ordem por dia do mês), `ordemDoDia`
 (ordem temporária de hoje), as chaves com `PASSO`, `BASE_SEM_ORDEM`, `BASE_ATRASADO` e
@@ -1687,8 +1760,9 @@ apagados. O histórico dessas decisões (B1, B5.1, C1 a C3) está no git.
 `ultimaMarcaEm` ou `visitadoAnterior` sem `ultimoVisitado`, estados recusados pela regra;
 offline, essa recusa só chega horas depois.
 
-O `NumeroNaRota[]` de um arraste deve ir em um único `writeBatch` (`definirOrdensNaRota`).
-Aplicar só parte do retorno deixa dois clientes com o mesmo número e a ordem trocada.
+O `NumeroNaRota[]` de um arraste deve ir em um único `writeBatch` (`definirOrdensNaRota`), com
+os três campos de cada item no mesmo update. Aplicar só parte do retorno deixa a ordem trocada:
+dois clientes no mesmo número sem querer, desempates repetidos ou um bairro misturado.
 
 — referente a src/lib/rotas.ts e src/lib/rotas.test.ts
 

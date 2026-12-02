@@ -7,6 +7,7 @@ import { StatusPill } from '@/components/ui/StatusPill'
 import type { AcaoNaRota } from '@/data/clientes-context'
 import { dataBonita } from '@/lib/data'
 import { enderecoDoCliente } from '@/lib/cliente'
+import { formatarOrdemNaRota } from '@/lib/rotas'
 import type { EstadoNaRota } from '@/lib/rotas'
 import type { Cliente } from '@/types/cliente'
 import type { AncoraDoBalao } from './NumeroNaRota'
@@ -20,7 +21,6 @@ type ParadaDaRotaProps = Readonly<{
   cobrancaMarcada?: boolean
   // Abre o balão do número de ordem, ancorado no botão tocado; sem isto, o card não mostra o botão.
   aoNumerar?: (cliente: Cliente, ancora: AncoraDoBalao) => void
-  repetido?: boolean
 }>
 
 type PropsDoLi = Readonly<{
@@ -42,10 +42,10 @@ const botaoNeutro = `${botaoBase} border border-slate-200 bg-white text-slate-70
 function BotaoDoNumero({
   cliente, aoNumerar,
 }: Readonly<{ cliente: Cliente; aoNumerar: (cliente: Cliente, ancora: AncoraDoBalao) => void }>) {
-  const numero = cliente.ordemNaRota
+  const numero = formatarOrdemNaRota(cliente)
   const foco = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600'
 
-  if (numero === undefined) {
+  if (cliente.ordemNaRota === undefined) {
     return (
       <button
         type="button"
@@ -70,7 +70,7 @@ function BotaoDoNumero({
 }
 
 function CorpoDaParada({
-  cliente, estado, aoMarcar, cobrancaMarcada, aoNumerar, repetido, alca, liProps,
+  cliente, estado, aoMarcar, cobrancaMarcada, aoNumerar, alca, liProps,
 }: CorpoDaParadaProps) {
   const visitado = estado?.situacao === 'visitado'
   const pendente = estado?.situacao === 'pendente'
@@ -108,7 +108,6 @@ function CorpoDaParada({
             ) : deCobranca ? (
               <StatusPill tom="neutro">Cobrança marcada</StatusPill>
             ) : null}
-            {repetido ? <StatusPill tom="alerta">Número repetido</StatusPill> : null}
             {ausenteHoje ? <StatusPill tom="alerta">Ausente</StatusPill> : null}
             {visitado ? <StatusPill tom="sucesso">Visitado</StatusPill> : null}
             {cliente.pendente ? <StatusPill tom="marca">Pendente</StatusPill> : null}
@@ -144,7 +143,7 @@ function CorpoDaParada({
   )
 }
 
-export function ParadaDaRota({ cliente, estado, aoMarcar, cobrancaMarcada, aoNumerar, repetido }: ParadaDaRotaProps) {
+export function ParadaDaRota({ cliente, estado, aoMarcar, cobrancaMarcada, aoNumerar }: ParadaDaRotaProps) {
   const {
     attributes,
     listeners,
@@ -162,7 +161,6 @@ export function ParadaDaRota({ cliente, estado, aoMarcar, cobrancaMarcada, aoNum
       aoMarcar={aoMarcar}
       cobrancaMarcada={cobrancaMarcada}
       aoNumerar={aoNumerar}
-      repetido={repetido}
       liProps={{
         ref: setNodeRef,
         style: { transform: CSS.Transform.toString(transform), transition },
@@ -188,7 +186,7 @@ export function ParadaDaRota({ cliente, estado, aoMarcar, cobrancaMarcada, aoNum
 
 // Sem `useSortable` e sem alça: fica fora do SortableContext, e o espaço da alça mantém o
 // texto alinhado com o dos itens arrastáveis.
-export function ParadaFixa({ cliente, estado, aoMarcar, cobrancaMarcada, aoNumerar, repetido }: ParadaDaRotaProps) {
+export function ParadaFixa({ cliente, estado, aoMarcar, cobrancaMarcada, aoNumerar }: ParadaDaRotaProps) {
   return (
     <CorpoDaParada
       cliente={cliente}
@@ -196,7 +194,6 @@ export function ParadaFixa({ cliente, estado, aoMarcar, cobrancaMarcada, aoNumer
       aoMarcar={aoMarcar}
       cobrancaMarcada={cobrancaMarcada}
       aoNumerar={aoNumerar}
-      repetido={repetido}
       alca={null}
     />
   )
