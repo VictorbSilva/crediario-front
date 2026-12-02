@@ -245,5 +245,9 @@ anteriores" divide a lista em dois blocos, e o arraste pode passar de um para o 
   último cliente do dia o arrastado fica antes dele, e sobre o primeiro pendente conta como
   pendentes. Enquanto um card está sobre o separador, ele ganha `rounded-lg bg-danger-soft`, o
   fundo suave do mesmo tom do texto `text-danger`, sem mudar de tamanho.
+- **Prévia do arraste:** o separador está no `SortableContext` (`useSortable` com
+  `disabled: { draggable: true }`), logo antes do primeiro pendente, e se desloca junto com os
+  cards. Quem não está sendo arrastado nunca troca de bloco na prévia. Vindo de cima e sobre o
+  separador, a prévia mostra o card antes dele, no fim do bloco do dia, que é onde ele fica.
 - **Leitor de tela:** sobre o separador, o anúncio diz "no fim dos clientes do dia" no lugar de
   "na posição X de N", porque o separador não é um card.

@@ -4,6 +4,8 @@ import type { ComponentProps } from 'react'
 import { KeyboardSensor, MouseSensor, TouchSensor } from '@dnd-kit/core'
 import type { DndContext } from '@dnd-kit/core'
 import { restrictToParentElement, restrictToVerticalAxis } from '@dnd-kit/modifiers'
+import { verticalListSortingStrategy } from '@dnd-kit/sortable'
+import type { SortableContext } from '@dnd-kit/sortable'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ClientesContextValue } from '@/data/clientes-context'
@@ -20,9 +22,11 @@ type PropsDoDnd = ComponentProps<typeof DndContext>
 const simulado = vi.hoisted(() => ({
   clientes: {} as ClientesContextValue,
   dnd: null as unknown,
+  ordenavel: null as unknown,
   // Liga o isOver do separador sem arrastar de verdade: no jsdom não há geometria para isso.
   sobreOFim: false,
-  soltaveis: [] as unknown[],
+  deslocamentoDoFim: null as { x: number; y: number; scaleX: number; scaleY: number } | null,
+  ordenaveis: [] as { id: unknown; disabled: unknown }[],
 }))
 
 vi.mock('@/data/useClientes', () => ({ useClientes: () => simulado.clientes }))
@@ -35,10 +39,26 @@ vi.mock('@dnd-kit/core', async (importOriginal) => {
       simulado.dnd = props
       return createElement(real.DndContext, props)
     },
-    useDroppable: (argumentos: Parameters<typeof real.useDroppable>[0]) => {
-      simulado.soltaveis.push(argumentos.id)
-      const soltavel = real.useDroppable(argumentos)
-      return argumentos.id === 'fim-do-dia' && simulado.sobreOFim ? { ...soltavel, isOver: true } : soltavel
+  }
+})
+vi.mock('@dnd-kit/sortable', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@dnd-kit/sortable')>()
+  const { createElement } = await import('react')
+  return {
+    ...real,
+    SortableContext: (props: ComponentProps<typeof real.SortableContext>) => {
+      simulado.ordenavel = props
+      return createElement(real.SortableContext, props)
+    },
+    useSortable: (argumentos: Parameters<typeof real.useSortable>[0]) => {
+      simulado.ordenaveis.push({ id: argumentos.id, disabled: argumentos.disabled })
+      const ordenavel = real.useSortable(argumentos)
+      if (argumentos.id !== 'fim-do-dia') return ordenavel
+      return {
+        ...ordenavel,
+        isOver: simulado.sobreOFim || ordenavel.isOver,
+        transform: simulado.deslocamentoDoFim ?? ordenavel.transform,
+      }
     },
   }
 })
@@ -129,8 +149,10 @@ beforeEach(() => {
   vi.setSystemTime(new Date(2026, 9, 15, 9))
   simulado.clientes = estado(TODOS)
   simulado.dnd = null
+  simulado.ordenavel = null
   simulado.sobreOFim = false
-  simulado.soltaveis = []
+  simulado.deslocamentoDoFim = null
+  simulado.ordenaveis = []
 })
 
 afterEach(() => {
@@ -806,13 +828,88 @@ describe('RotasPage — encaixe no dia (S4c)', () => {
   it('o separador é alvo de soltura e fica em destaque enquanto um card está sobre ele', () => {
     simulado.clientes = estado(BASE)
     const { unmount } = montar()
-    expect(simulado.soltaveis).toContain('fim-do-dia')
+    // Alvo, mas não se arrasta: entra no SortableContext só para o dnd-kit deslocá-lo junto com os cards.
+    expect(simulado.ordenaveis).toContainEqual({ id: 'fim-do-dia', disabled: { draggable: true } })
     expect(item('Visitas de dias anteriores').className).not.toContain('bg-danger-soft')
     unmount()
 
     simulado.sobreOFim = true
     montar()
     expect(item('Visitas de dias anteriores').className).toContain('bg-danger-soft')
+  })
+
+  describe('prévia do arraste entre blocos', () => {
+    type PropsDoOrdenavel = ComponentProps<typeof SortableContext>
+    type Retangulo = { top: number; left: number; width: number; height: number; right: number; bottom: number }
+    const ordenavel = () => {
+      if (!simulado.ordenavel) throw new Error('SortableContext não montou')
+      return simulado.ordenavel as PropsDoOrdenavel
+    }
+    // Lia, Mia, Nina, separador, Oto, Pio: cards de 100 px, separador de 24 px, 10 px entre eles.
+    const alturas = [100, 100, 100, 24, 100, 100]
+    const rects = alturas.reduce<Retangulo[]>((lista, altura) => {
+      const top = lista.length === 0 ? 0 : lista[lista.length - 1].bottom + 10
+      return [...lista, { top, left: 0, width: 300, height: altura, right: 300, bottom: top + altura }]
+    }, [])
+    const indices = alturas.map((_, indice) => indice)
+    const comEstrategia = (activeIndex: number, overIndex: number, index: number) => {
+      const estrategia = ordenavel().strategy
+      if (!estrategia) throw new Error('Sem estratégia')
+      return estrategia({ activeIndex, overIndex, index, rects, activeNodeRect: rects[activeIndex] })
+    }
+    const padrao = (activeIndex: number, overIndex: number, index: number) =>
+      verticalListSortingStrategy({ activeIndex, overIndex, index, rects, activeNodeRect: rects[activeIndex] })
+
+    it('na rota de hoje o separador entra na lista ordenável, logo antes do primeiro pendente', () => {
+      simulado.clientes = estado(BASE)
+      montar()
+      expect(ordenavel().items).toEqual(['lia', 'mia', 'nina', 'fim-do-dia', 'oto', 'pio'])
+    })
+
+    it('o separador se desloca como o dnd-kit manda, junto com os cards', () => {
+      simulado.clientes = estado(BASE)
+      simulado.deslocamentoDoFim = { x: 0, y: -110, scaleX: 1, scaleY: 1 }
+      montar()
+      expect(item('Visitas de dias anteriores').style.transform).toBe('translate3d(0px, -110px, 0) scaleX(1) scaleY(1)')
+    })
+
+    it('sem pendente, ou em outra data, a lista ordenável é só dos cards', () => {
+      simulado.clientes = estado([LIA, MIA, NINA])
+      const { unmount } = montar()
+      expect(ordenavel().items).toEqual(['lia', 'mia', 'nina'])
+      unmount()
+
+      simulado.clientes = estado([{ ...ANA, ordemNaRota: 10 }, GIL])
+      montar()
+      escolherDia(/^20 de outubro/)
+      expect(ordenavel().items).toEqual(['gil', 'ana'])
+    })
+
+    it('o card que cruza o bloco leva o separador junto: o primeiro pendente não sobe para o bloco do dia', () => {
+      simulado.clientes = estado(BASE)
+      montar()
+
+      // Lia descendo até Oto: Nina, o separador e Oto sobem a mesma distância.
+      for (const indice of indices) expect(comEstrategia(0, 4, indice)).toEqual(padrao(0, 4, indice))
+      expect(comEstrategia(0, 4, 3)?.y).toBe(-110)
+      expect(comEstrategia(0, 4, 4)?.y).toBe(comEstrategia(0, 4, 3)?.y)
+      expect(comEstrategia(0, 4, 2)?.y).toBe(comEstrategia(0, 4, 3)?.y)
+      // Pio subindo até Nina: Nina, o separador e Oto descem a mesma distância.
+      expect(comEstrategia(5, 2, 3)?.y).toBe(110)
+      expect(comEstrategia(5, 2, 2)?.y).toBe(comEstrategia(5, 2, 3)?.y)
+      expect(comEstrategia(5, 2, 4)?.y).toBe(comEstrategia(5, 2, 3)?.y)
+    })
+
+    it('vindo de cima e solto no separador, a prévia o põe antes do separador, no fim do bloco do dia', () => {
+      simulado.clientes = estado(BASE)
+      montar()
+
+      for (const indice of indices) expect(comEstrategia(0, 3, indice)).toEqual(padrao(0, 2, indice))
+      expect(comEstrategia(0, 3, 0)?.y).toBe(220)
+      expect(comEstrategia(0, 3, 3)?.y).toBe(0)
+      // Vindo de baixo, a prévia padrão já o põe antes do separador.
+      for (const indice of indices) expect(comEstrategia(4, 3, indice)).toEqual(padrao(4, 3, indice))
+    })
   })
 
   it('em outra data não há separador, e soltar nele não grava nada', () => {
