@@ -421,15 +421,23 @@ function encaixeDeHoje(hoje: string, depoisDe: string | undefined): { data: stri
 // bloco do dia quando `para < inicioDosAtrasados` (ou não há pendentes), senão o de pendentes.
 // O encaixe nunca muda número, e o número fixo do encaixado não conta no arraste dos clientes do
 // dia. `numeros` é `null` quando `numerosDoArraste` o devolve, para a tela avisar.
+// `soltoNoFimDoDia` é o solto no separador: `para` é ignorado, e o arrastado vai para depois do
+// último item do bloco do dia, lugar que nenhum card dá (sobre o último do dia ele fica antes dele;
+// sobre o primeiro pendente, nos pendentes).
 export function arrasteNaRotaDeHoje(
   itens: readonly ItemDaRotaFixa<ClienteNaRota>[], inicioDosAtrasados: number, de: number, para: number,
-  todos: readonly ClienteNaRota[], hoje: string,
+  todos: readonly ClienteNaRota[], hoje: string, soltoNoFimDoDia = false,
 ): { numeros: NumeroNaRota[] | null; encaixes: AlteracaoDeEncaixe[] } {
-  if (!indiceDeArrasteValido(de, itens.length) || !indiceDeArrasteValido(para, itens.length) || de === para) {
+  if (!indiceDeArrasteValido(de, itens.length)) return { numeros: [], encaixes: [] }
+  const corte = inicioDosAtrasados === -1 ? itens.length : inicioDosAtrasados
+  const saiuDoDia = de < corte
+  if (soltoNoFimDoDia) para = saiuDoDia ? corte - 1 : corte
+  // O primeiro pendente solto no separador muda de bloco sem mudar de índice.
+  const mudaDeBloco = soltoNoFimDoDia && !saiuDoDia
+  if (!indiceDeArrasteValido(para, itens.length) || (de === para && !mudaDeBloco)) {
     return { numeros: [], encaixes: [] }
   }
-  const corte = inicioDosAtrasados === -1 ? itens.length : inicioDosAtrasados
-  const paraODia = para < corte
+  const paraODia = soltoNoFimDoDia || para < corte
   const movido = itens[de]
   const nova = [...itens]
   nova.splice(de, 1)

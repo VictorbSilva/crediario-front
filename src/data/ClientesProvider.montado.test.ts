@@ -347,11 +347,12 @@ describe('ClientesProvider montado — escritas', () => {
     result.current.alternarArquivo(ana)
     result.current.marcarNaRota({ ...ana, diasDeVisita: [15] } as Cliente, 'ausente')
     result.current.definirOrdensNaRota([{ clienteId: 'ana', ordemNaRota: 3, subOrdemNaRota: null, desempateNaRota: null }])
+    result.current.definirEncaixesNoDia([{ clienteId: 'ana', encaixeNoDia: { data: '2026-10-15' } }])
 
     expect(simulado.setDoc).toHaveBeenCalledWith({ novoEm: { caminho: ['businesses', 'loja-principal', 'clients'] } }, expect.anything())
     const caminhos = (simulado.updateDoc.mock.calls as unknown as [unknown][]).map(([referencia]) => referencia)
     const doLote = (simulado.lote.update.mock.calls as unknown as [unknown][]).map(([referencia]) => referencia)
-    expect([...caminhos, ...doLote]).toEqual(Array(4).fill({ caminho: ['businesses', 'loja-principal', 'clients', 'ana'] }))
+    expect([...caminhos, ...doLote]).toEqual(Array(5).fill({ caminho: ['businesses', 'loja-principal', 'clients', 'ana'] }))
   })
 
   it('sem empresa, nenhuma escrita sai', () => {
@@ -362,6 +363,7 @@ describe('ClientesProvider montado — escritas', () => {
     result.current.alternarArquivo(ana)
     result.current.marcarNaRota(ana, 'visitado')
     result.current.definirOrdensNaRota([{ clienteId: 'ana', ordemNaRota: 3, subOrdemNaRota: null, desempateNaRota: null }])
+    result.current.definirEncaixesNoDia([{ clienteId: 'ana', encaixeNoDia: null }])
 
     expect(result.current.editarCliente(ana, entradaDoCliente(ana))).toBe(false)
     expect(simulado.setDoc).not.toHaveBeenCalled()
@@ -441,6 +443,40 @@ describe('ClientesProvider montado — rota', () => {
     ])
     expect(simulado.lote.commit).toHaveBeenCalledTimes(1)
     expect(result.current.falhas.map((f) => f.mensagem)).toEqual(['Não foi possível salvar a nova ordem da rota.'])
+  })
+
+  it('os encaixes de um arraste vão num lote só, ou nada entra, e null apaga o campo', async () => {
+    simulado.lote.commit.mockRejectedValue(new Error('negado'))
+    const { result } = montar()
+
+    result.current.definirEncaixesNoDia([
+      { clienteId: 'ana', encaixeNoDia: { data: '2026-10-15', depoisDe: 'caio' } },
+      { clienteId: 'bia', encaixeNoDia: null },
+    ])
+    await esvaziarFila()
+
+    expect(simulado.updateDoc).not.toHaveBeenCalled()
+    expect(simulado.lote.update.mock.calls).toEqual([
+      [
+        { caminho: ['businesses', 'loja-treino', 'clients', 'ana'] },
+        { encaixeNoDia: { data: '2026-10-15', depoisDe: 'caio' }, atualizadoEm: 'carimbo-do-servidor', atualizadoPor: 'aparelho' },
+      ],
+      [
+        { caminho: ['businesses', 'loja-treino', 'clients', 'bia'] },
+        { encaixeNoDia: 'remover-campo', atualizadoEm: 'carimbo-do-servidor', atualizadoPor: 'aparelho' },
+      ],
+    ])
+    expect(simulado.lote.commit).toHaveBeenCalledTimes(1)
+    expect(result.current.falhas.map((f) => f.mensagem)).toEqual(['Não foi possível salvar a nova ordem da rota.'])
+  })
+
+  it('lista de encaixes vazia não escreve nada', () => {
+    const { result } = montar()
+
+    result.current.definirEncaixesNoDia([])
+
+    expect(simulado.lote.update).not.toHaveBeenCalled()
+    expect(simulado.lote.commit).not.toHaveBeenCalled()
   })
 
   it('número apagado apaga os três campos com deleteField', () => {

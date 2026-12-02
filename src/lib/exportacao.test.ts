@@ -186,12 +186,13 @@ describe('paraJSON', () => {
     for (const campo of Object.keys(novos)) expect(conteudo.clientes[1]).not.toHaveProperty(campo)
   })
 
-  it('leva os onze campos de rota presentes no cliente, inclusive a ordem fixa, o subnúmero e o desempate', () => {
+  it('leva os doze campos de rota presentes no cliente, inclusive a ordem fixa, o subnúmero, o desempate e o encaixe', () => {
     const rota = {
       diasDeVisita: [5, 20],
       rotaDesde: '2026-09-21',
       ordemPorDia: { '5': 1024, '20': 2048 },
       ordemDoDia: { data: '2026-09-21', valor: 512 },
+      encaixeNoDia: { data: '2026-09-21', depoisDe: 'c7' },
       ordemNaRota: 12,
       subOrdemNaRota: 10,
       desempateNaRota: 2,
@@ -204,9 +205,15 @@ describe('paraJSON', () => {
 
     expect(conteudo.versao).toBe(2)
     expect(conteudo.clientes[0]).toMatchObject(rota)
-    for (const campo of ['ordemNaRota', 'subOrdemNaRota', 'desempateNaRota']) {
+    for (const campo of ['ordemNaRota', 'subOrdemNaRota', 'desempateNaRota', 'encaixeNoDia']) {
       expect(conteudo.clientes[1]).not.toHaveProperty(campo)
     }
+  })
+
+  it('leva o encaixe sem depoisDe como está, sem inventar a chave', () => {
+    const conteudo = JSON.parse(paraJSON([cliente({ encaixeNoDia: { data: '2026-09-21' } })], SEM_CARNE, AGORA))
+
+    expect(conteudo.clientes[0].encaixeNoDia).toStrictEqual({ data: '2026-09-21' })
   })
 
   it('leva o subnúmero e o desempate um sem o outro, cada um no seu campo', () => {
@@ -465,6 +472,13 @@ describe('resumoDaLista', () => {
 })
 
 describe('detalhes do arquivo que o dono vai abrir', () => {
+  it('o encaixe no dia fica fora do CSV, como a ordemDoDia', () => {
+    const csv = paraCSV([cliente({ encaixeNoDia: { data: '2030-01-02', depoisDe: 'vizinho' }, ordemDoDia: { data: '2030-01-03', valor: 1 } })])
+
+    expect(csv).toBe(paraCSV([cliente()]))
+    expect(csv).not.toMatch(/encaixe|2030-01-02|vizinho/)
+  })
+
   it('o CSV leva as datas de sincronização em ISO e termina a última linha com CRLF', () => {
     const csv = paraCSV([cliente({ subOrdemNaRota: 1, desempateNaRota: 2 })])
 

@@ -1641,9 +1641,42 @@ rota. No mesmo `ordemNaRota`, o sem subnúmero vem antes dos com subnúmero, e e
 subnúmero como inteiro: 1, 1.1, 1.2, …, 1.9, 1.10, 2. No mesmo número completo (inteiro e
 subnúmero), vale o `desempateNaRota` crescente, quem não tem por último, e depois o `numero`. A
 ordem não é recalculada por endereço ou nome. `rotaDeHojeFixa` separa dois blocos por
-`estado.atrasado`, os do dia e depois os atrasados, ordena cada um assim e devolve
-`inicioDosAtrasados` (-1 sem atrasado). `rotaDaDataFixa` e `cobrancasDaDataFixa` usam a mesma
-ordem. As funções não modificam as listas nem os clientes recebidos.
+`estado.atrasado`, os do dia e depois os atrasados, ordena cada um assim e põe no bloco do dia os
+atrasados encaixados hoje (abaixo). `inicioDosAtrasados` conta o bloco do dia com os encaixados, e
+é -1 quando não sobra atrasado fora do bloco do dia. `rotaDaDataFixa` e `cobrancasDaDataFixa` usam
+a mesma ordem e ignoram o encaixe. As funções não modificam as listas nem os clientes recebidos.
+
+**Encaixe no dia (pedido do dono em 01/12/2026, tarefas S4b e S4c).** O pendente arrastado para o
+bloco do dia fica ali só hoje, com o número fixo, e volta aos pendentes amanhã sem visita marcada.
+O campo `encaixeNoDia` está descrito na regra de `clients`, acima.
+
+- O encaixe vale quando `encaixeNoDia.data === hoje` e o cliente está entre os atrasados. Em
+  outro dia, ou num cliente do dia, o campo é ignorado. `estadoNaRota` não muda: o encaixado
+  continua `atrasado: true`, o card mostra "Visita pendente desde…", e o KPI "Visitas atrasadas" o
+  conta. `ItemDaRotaFixa.encaixado` diz quem está encaixado.
+- Cada encaixado vai logo depois do cliente `depoisDe`, que pode ser outro encaixado, ou para o
+  topo do bloco do dia sem `depoisDe`. Dois presos ao mesmo cliente seguem
+  `compararPorOrdemNaRota` entre si, cada um com os seus presos logo depois. Quem não chega a um
+  cliente do dia pela corrente de `depoisDe` (cliente arquivado, encaixe vencido, ciclo, ou preso a
+  quem está nessa situação) vai para o fim do bloco do dia, entre si por `compararPorOrdemNaRota`.
+- `arrasteNaRotaDeHoje(itens, inicioDosAtrasados, de, para, todos, hoje, soltoNoFimDoDia)` decide o
+  que o arraste grava: `{ numeros, encaixes }`. Pendente ou encaixado solto no bloco do dia ganha
+  `depoisDe` = o item logo acima; se logo abaixo há um encaixado com esse mesmo `depoisDe`, ele
+  passa a ficar depois do arrastado, para os dois ficarem na ordem em que foram soltos. Encaixado
+  solto nos pendentes ganha `encaixeNoDia: null` (o provider grava `deleteField()`). Quando um
+  encaixado sai do lugar, quem estava preso a ele herda o `depoisDe` antigo dele. Cliente do dia
+  solto nos pendentes não grava nada. Cliente do dia solto no bloco do dia ganha número por
+  `numerosDoArraste`, num bloco **sem os encaixados**, e os encaixados presos a ele vão junto.
+- **O separador "Visitas de dias anteriores" é alvo de soltura** (id `'fim-do-dia'`), porque pelos
+  índices do dnd-kit não há como chegar ao fim do bloco do dia: sobre o último cliente do dia o
+  arrastado fica antes dele, e sobre o primeiro pendente conta como pendentes. Com
+  `soltoNoFimDoDia`, `para` é ignorado: pendente e encaixado vão para depois do último item do
+  bloco do dia (nada muda se o encaixado já é o último), e cliente do dia é tratado como solto na
+  última posição entre os não encaixados. O primeiro pendente também muda de bloco, sem mudar de
+  índice na lista.
+- Só se grava o que `arrasteNaRotaDeHoje` devolve, num `writeBatch` por tipo
+  (`definirOrdensNaRota`, `definirEncaixesNoDia`). Offline a recusa da regra é silenciosa e chega
+  tarde: o formato dos encaixes é exatamente o que a regra aceita, sem `depoisDe: undefined`.
 
 **Subnúmero e número repetido (pedido do dono em 01/12/2026, tarefa S2).** "1.1" é
 `{ ordemNaRota: 1, subOrdemNaRota: 1 }`: o 1 é o bairro e o 1 depois do ponto é o cliente dentro

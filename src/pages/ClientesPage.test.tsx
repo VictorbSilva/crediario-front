@@ -58,7 +58,7 @@ function estado(clientes: Cliente[], extras: Partial<ClientesContextValue> = {})
     erro: null, pendentes: clientes.filter((c) => c.pendente).length, doCache: false,
     estadoSync: 'sincronizado', confianca: 'confiavel', falhas: [], descartarFalha: vi.fn(),
     criarCliente: vi.fn(), editarCliente: vi.fn(() => true), alternarArquivo: vi.fn(),
-    marcarNaRota: vi.fn(), definirOrdensNaRota: vi.fn(),
+    marcarNaRota: vi.fn(), definirOrdensNaRota: vi.fn(), definirEncaixesNoDia: vi.fn(),
     definirProximaCobranca: vi.fn(), removerProximaCobranca: vi.fn(), ...extras,
   }
 }

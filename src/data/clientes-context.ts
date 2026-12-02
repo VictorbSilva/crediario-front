@@ -1,5 +1,6 @@
 import { createContext } from 'react'
 import type { EntradaCliente } from '@/lib/cliente'
+import type { AlteracaoDeEncaixe } from '@/lib/rotas'
 import type { ConfiancaDaLista, EstadoSync } from '@/lib/sync'
 import type { Cliente } from '@/types/cliente'
 
@@ -41,6 +42,7 @@ export type ClientesContextValue = {
   definirProximaCobranca: (cliente: Cliente, data: string) => void
   removerProximaCobranca: (cliente: Cliente) => void
   definirOrdensNaRota: (alteracoes: AlteracaoDeOrdemNaRota[]) => void
+  definirEncaixesNoDia: (alteracoes: AlteracaoDeEncaixe[]) => void
 }
 
 export const ClientesContext = createContext<ClientesContextValue | null>(null)

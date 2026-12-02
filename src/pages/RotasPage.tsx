@@ -5,6 +5,7 @@ import {
   MouseSensor,
   TouchSensor,
   closestCenter,
+  useDroppable,
   useSensor,
   useSensors,
 } from '@dnd-kit/core'
@@ -25,6 +26,7 @@ import { Nota } from '@/components/ui/Nota'
 import { useClientes } from '@/data/useClientes'
 import { dataBonita, dataLocalISO } from '@/lib/data'
 import {
+  arrasteNaRotaDeHoje,
   cobrancasDaDataFixa,
   contagemPorData,
   dataDaVisita,
@@ -38,6 +40,23 @@ import type { Cliente } from '@/types/cliente'
 const INSTRUCOES: ScreenReaderInstructions = {
   draggable:
     'Para mover este cliente na ordem da rota, pressione espaço ou enter. Use as setas para cima ou para baixo para escolher a posição, espaço ou enter para soltar, ou escape para cancelar.',
+}
+
+// O separador também é alvo de soltura, só na rota de hoje: solto nele, o cliente fica como último
+// do bloco do dia, lugar que nenhum card dá (sobre o último do dia ele fica antes dele; sobre o
+// primeiro pendente, nos pendentes). Não entra em `ids`, que são só os cards.
+const FIM_DO_DIA = 'fim-do-dia'
+
+function SeparadorDosAtrasados() {
+  const { setNodeRef, isOver } = useDroppable({ id: FIM_DO_DIA })
+  return (
+    <li
+      ref={setNodeRef}
+      className={`rounded-lg px-1 pt-2 text-xs font-semibold text-danger ${isOver ? 'bg-danger-soft' : ''}`}
+    >
+      Visitas de dias anteriores
+    </li>
+  )
 }
 
 type Mes = { ano: number; mes: number }
@@ -57,6 +76,7 @@ function antesDe(a: Mes, b: Mes): boolean {
 export function RotasPage() {
   const {
     clientes, carregando, erro, confianca, falhas, descartarFalha, marcarNaRota, definirOrdensNaRota,
+    definirEncaixesNoDia,
   } = useClientes()
 
   const hoje = dataLocalISO(new Date())
@@ -120,13 +140,16 @@ export function RotasPage() {
 
   const nomeDe = (id: string | number) => nomes.get(String(id)) ?? 'Cliente'
   const posicaoDe = (id: string | number) => `${ids.indexOf(String(id)) + 1} de ${ids.length}`
+  // O separador não está em `ids`: pela posição, ele seria "0 de N".
+  const lugarDe = (id: string | number) =>
+    id === FIM_DO_DIA ? 'no fim dos clientes do dia' : `na posição ${posicaoDe(id)}`
   const anuncios: Announcements = {
     onDragStart: ({ active }) => `Pegou ${nomeDe(active.id)}. Posição ${posicaoDe(active.id)}.`,
     onDragOver: ({ active, over }) =>
-      over ? `${nomeDe(active.id)} está na posição ${posicaoDe(over.id)}.` : undefined,
+      over ? `${nomeDe(active.id)} está ${lugarDe(over.id)}.` : undefined,
     onDragEnd: ({ active, over }) =>
       over
-        ? `${nomeDe(active.id)} foi solto na posição ${posicaoDe(over.id)}.`
+        ? `${nomeDe(active.id)} foi solto ${lugarDe(over.id)}.`
         : `${nomeDe(active.id)} foi solto no mesmo lugar.`,
     onDragCancel: ({ active }) => `Arrasto cancelado. ${nomeDe(active.id)} ficou onde estava.`,
   }
@@ -135,17 +158,27 @@ export function RotasPage() {
     if (!over || active.id === over.id) return
     const de = ids.indexOf(String(active.id))
     const para = ids.indexOf(String(over.id))
-    if (de === -1 || para === -1) return
+    const noFimDoDia = ehHoje && over.id === FIM_DO_DIA
+    if (de === -1 || (para === -1 && !noFimDoDia)) return
 
-    // O separador divide a rota de hoje em dois blocos, e o arraste só vale dentro do bloco de onde
-    // o cliente saiu: solto no outro, `para` cai fora do bloco e `numerosDoArraste` devolve [].
-    const corte = inicioDosAtrasados === -1 ? ids.length : inicioDosAtrasados
-    const [inicio, fim] = de < corte ? [0, corte] : [corte, ids.length]
-    const bloco = (ehHoje ? itensHoje : itensData).slice(inicio, fim).map((item) => item.cliente)
+    if (!ehHoje) {
+      const numeros = numerosDoArraste(itensData.map((item) => item.cliente), de, para, clientes)
+      setNaoCabe(numeros === null)
+      if (numeros && numeros.length > 0) definirOrdensNaRota(numeros)
+      return
+    }
 
-    const numeros = numerosDoArraste(bloco, de - inicio, para - inicio, clientes)
+    // O separador divide a rota de hoje em dois blocos. Pendente solto no bloco do dia fica
+    // encaixado ali só hoje, sem mudar de número, e o encaixado devolvido aos pendentes perde o
+    // encaixe; cliente do dia solto nos pendentes não muda nada. Solto no próprio separador, o
+    // cliente vai para o fim do bloco do dia. Grava só o que `arrasteNaRotaDeHoje` devolve, que a
+    // regra aceita: offline, uma recusa chegaria horas depois, sem ninguém para ver.
+    const { numeros, encaixes } = arrasteNaRotaDeHoje(
+      itensHoje, inicioDosAtrasados, de, para, clientes, hoje, noFimDoDia,
+    )
     setNaoCabe(numeros === null)
     if (numeros && numeros.length > 0) definirOrdensNaRota(numeros)
+    if (encaixes.length > 0) definirEncaixesNoDia(encaixes)
   }
 
   function escolher(data: string) {
@@ -269,11 +302,7 @@ export function RotasPage() {
                   {ehHoje
                     ? itensHoje.map((item, indice) => (
                         <Fragment key={item.cliente.id}>
-                          {indice === inicioDosAtrasados ? (
-                            <li className="px-1 pt-2 text-xs font-semibold text-danger">
-                              Visitas de dias anteriores
-                            </li>
-                          ) : null}
+                          {indice === inicioDosAtrasados ? <SeparadorDosAtrasados /> : null}
                           <ParadaDaRota
                             cliente={item.cliente}
                             estado={item.estado}

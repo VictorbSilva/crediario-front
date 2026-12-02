@@ -26,6 +26,7 @@ import { dataLocalISO } from '@/lib/data'
 import { identificarDispositivo } from '@/lib/dispositivo'
 import { db } from '@/lib/firebase'
 import { desmarcar, marcarAusente, marcarVisitado } from '@/lib/rotas'
+import type { AlteracaoDeEncaixe } from '@/lib/rotas'
 import { confiancaDaLista, estadoDeSync } from '@/lib/sync'
 import type { Cliente } from '@/types/cliente'
 import { ClientesContext } from './clientes-context'
@@ -79,6 +80,7 @@ function paraCliente(documento: QueryDocumentSnapshot<DocumentData>): Cliente {
     ordemNaRota: dados.ordemNaRota,
     subOrdemNaRota: dados.subOrdemNaRota,
     desempateNaRota: dados.desempateNaRota,
+    encaixeNoDia: dados.encaixeNoDia,
     ultimaMarca: dados.ultimaMarca,
     ultimaMarcaEm: dados.ultimaMarcaEm,
     ultimoVisitado: dados.ultimoVisitado,
@@ -321,6 +323,30 @@ export function ClientesProvider({ children }: Readonly<{ children: ReactNode }>
     [businessId, registrarFalha],
   )
 
+  // Um arraste na rota de hoje pode mudar o encaixe de vários clientes (o arrastado, o de baixo e
+  // quem estava preso a ele): num lote só, ou a ordem ficaria pela metade. O mapa vai inteiro, e
+  // substitui o anterior; `null` apaga o campo com `deleteField()`, porque a regra recusa null
+  // (armadilhas.md, `encaixeNoDia`).
+  const definirEncaixesNoDia = useCallback(
+    (alteracoes: AlteracaoDeEncaixe[]) => {
+      if (!businessId || alteracoes.length === 0) return
+
+      const dispositivo = identificarDispositivo()
+      const lote = writeBatch(db)
+      for (const { clienteId, encaixeNoDia } of alteracoes) {
+        lote.update(doc(db, 'businesses', businessId, 'clients', clienteId), {
+          encaixeNoDia: encaixeNoDia === null ? deleteField() : encaixeNoDia,
+          atualizadoEm: serverTimestamp(),
+          atualizadoPor: dispositivo,
+        })
+      }
+      lote.commit().catch((causa: unknown) => {
+        registrarFalha('Não foi possível salvar a nova ordem da rota.', causa)
+      })
+    },
+    [businessId, registrarFalha],
+  )
+
   const valor = useMemo<ClientesContextValue>(() => {
     const ativos = clientes.filter((cliente) => cliente.arquivado !== true)
     const arquivados = clientes.filter((cliente) => cliente.arquivado === true)
@@ -349,6 +375,7 @@ export function ClientesProvider({ children }: Readonly<{ children: ReactNode }>
       definirProximaCobranca,
       removerProximaCobranca,
       definirOrdensNaRota,
+      definirEncaixesNoDia,
     }
   }, [
     clientes,
@@ -365,6 +392,7 @@ export function ClientesProvider({ children }: Readonly<{ children: ReactNode }>
     definirProximaCobranca,
     removerProximaCobranca,
     definirOrdensNaRota,
+    definirEncaixesNoDia,
   ])
 
   return <ClientesContext.Provider value={valor}>{children}</ClientesContext.Provider>

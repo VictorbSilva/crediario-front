@@ -20,6 +20,9 @@ type PropsDoDnd = ComponentProps<typeof DndContext>
 const simulado = vi.hoisted(() => ({
   clientes: {} as ClientesContextValue,
   dnd: null as unknown,
+  // Liga o isOver do separador sem arrastar de verdade: no jsdom não há geometria para isso.
+  sobreOFim: false,
+  soltaveis: [] as unknown[],
 }))
 
 vi.mock('@/data/useClientes', () => ({ useClientes: () => simulado.clientes }))
@@ -31,6 +34,11 @@ vi.mock('@dnd-kit/core', async (importOriginal) => {
     DndContext: (props: ComponentProps<typeof real.DndContext>) => {
       simulado.dnd = props
       return createElement(real.DndContext, props)
+    },
+    useDroppable: (argumentos: Parameters<typeof real.useDroppable>[0]) => {
+      simulado.soltaveis.push(argumentos.id)
+      const soltavel = real.useDroppable(argumentos)
+      return argumentos.id === 'fim-do-dia' && simulado.sobreOFim ? { ...soltavel, isOver: true } : soltavel
     },
   }
 })
@@ -65,7 +73,7 @@ function estado(clientes: Cliente[], extras: Partial<ClientesContextValue> = {})
     clientes, ativos: clientes, arquivados: [], carregando: false, erro: null, pendentes: 0,
     doCache: false, estadoSync: 'sincronizado', confianca: 'confiavel', falhas: [],
     descartarFalha: vi.fn(), criarCliente: vi.fn(), editarCliente: vi.fn(() => true),
-    alternarArquivo: vi.fn(), marcarNaRota: vi.fn(), definirOrdensNaRota: vi.fn(),
+    alternarArquivo: vi.fn(), marcarNaRota: vi.fn(), definirOrdensNaRota: vi.fn(), definirEncaixesNoDia: vi.fn(),
     definirProximaCobranca: vi.fn(), removerProximaCobranca: vi.fn(), ...extras,
   }
 }
@@ -121,6 +129,8 @@ beforeEach(() => {
   vi.setSystemTime(new Date(2026, 9, 15, 9))
   simulado.clientes = estado(TODOS)
   simulado.dnd = null
+  simulado.sobreOFim = false
+  simulado.soltaveis = []
 })
 
 afterEach(() => {
@@ -665,5 +675,186 @@ describe('RotasPage — número de ordem no card (O4)', () => {
 
     expect(screen.getByRole('dialog', { name: 'Número na rota de João Reis' })).toBeTruthy()
     expect(campoDoDialogo().value).toBe('3')
+  })
+})
+
+describe('RotasPage — encaixe no dia (S4c)', () => {
+  // Do dia: visita no dia 15. Pendentes: visita no dia 10, sem visita marcada.
+  const LIA = cliente('lia', 21, 'Lia Cruz', { diasDeVisita: [15], ordemNaRota: 3 })
+  const MIA = cliente('mia', 22, 'Mia Paz', { diasDeVisita: [15], ordemNaRota: 4 })
+  const NINA = cliente('nina', 23, 'Nina Luz', { diasDeVisita: [15], ordemNaRota: 5 })
+  const OTO = cliente('oto', 24, 'Oto Sá', { diasDeVisita: [10], ordemNaRota: 40 })
+  const PIO = cliente('pio', 25, 'Pio Reis', { diasDeVisita: [10], ordemNaRota: 50 })
+  const BASE = [LIA, MIA, NINA, OTO, PIO]
+  const encaixe = (depoisDe?: string, data = HOJE) =>
+    ({ encaixeNoDia: depoisDe === undefined ? { data } : { data, depoisDe } })
+  const OTO_DEPOIS_DE_LIA = { ...OTO, ...encaixe('lia') }
+
+  function gravouSoEncaixes(...esperado: unknown[]) {
+    expect(simulado.clientes.definirEncaixesNoDia).toHaveBeenCalledExactlyOnceWith(esperado)
+    expect(simulado.clientes.definirOrdensNaRota).not.toHaveBeenCalled()
+  }
+
+  function naoGravou() {
+    expect(simulado.clientes.definirEncaixesNoDia).not.toHaveBeenCalled()
+    expect(simulado.clientes.definirOrdensNaRota).not.toHaveBeenCalled()
+  }
+
+  it('pendente solto entre o 3 e o 4 do dia grava o encaixe de hoje, sem mexer no número', () => {
+    simulado.clientes = estado(BASE)
+    montar()
+    expect(ordem()).toEqual(['Lia', 'Mia', 'Nina', '— atrasados —', 'Oto', 'Pio'])
+
+    soltar('oto', 'mia')
+
+    gravouSoEncaixes({ clienteId: 'oto', encaixeNoDia: { data: HOJE, depoisDe: 'lia' } })
+  })
+
+  it('o encaixado aparece onde foi solto, com "Visita pendente desde…" e o número dele', () => {
+    simulado.clientes = estado([LIA, MIA, NINA, OTO_DEPOIS_DE_LIA, PIO])
+    montar()
+
+    expect(ordem()).toEqual(['Lia', 'Oto', 'Mia', 'Nina', '— atrasados —', 'Pio'])
+    expect(within(item('Oto Sá')).getByText('Visita pendente desde 10/10/2026')).toBeTruthy()
+    expect(within(item('Oto Sá')).getByRole('button', { name: 'Número de ordem 40 de Oto Sá. Trocar' })).toBeTruthy()
+    expect(kpi('Visitas atrasadas')).toBe('2')
+  })
+
+  it('encaixe de outro dia não vale: o cliente fica nos pendentes', () => {
+    simulado.clientes = estado([LIA, MIA, NINA, { ...OTO, ...encaixe('lia', '2026-10-14') }, PIO])
+    montar()
+
+    expect(ordem()).toEqual(['Lia', 'Mia', 'Nina', '— atrasados —', 'Oto', 'Pio'])
+  })
+
+  it('o segundo pendente solto logo abaixo do primeiro fica depois dele', () => {
+    simulado.clientes = estado([LIA, MIA, NINA, OTO_DEPOIS_DE_LIA, PIO])
+    montar()
+
+    soltar('pio', 'mia')
+
+    gravouSoEncaixes({ clienteId: 'pio', encaixeNoDia: { data: HOJE, depoisDe: 'oto' } })
+  })
+
+  it('encaixado arrastado de volta aos pendentes perde o encaixe', () => {
+    simulado.clientes = estado([LIA, MIA, NINA, OTO_DEPOIS_DE_LIA, PIO])
+    montar()
+
+    soltar('oto', 'pio')
+
+    gravouSoEncaixes({ clienteId: 'oto', encaixeNoDia: null })
+  })
+
+  it('cliente do dia solto nos pendentes não grava nada', () => {
+    simulado.clientes = estado(BASE)
+    montar()
+
+    soltar('lia', 'oto')
+    soltar('nina', 'pio')
+
+    naoGravou()
+  })
+
+  it('cliente do dia arrastado leva junto o encaixado preso a ele, e só o número muda', () => {
+    simulado.clientes = estado([LIA, MIA, NINA, OTO_DEPOIS_DE_LIA, PIO])
+    montar()
+
+    soltar('lia', 'nina')
+
+    expect(simulado.clientes.definirOrdensNaRota).toHaveBeenCalledExactlyOnceWith([n('lia', 6)])
+    expect(simulado.clientes.definirEncaixesNoDia).not.toHaveBeenCalled()
+  })
+
+  it('pendente solto no separador fica como último do bloco do dia', () => {
+    simulado.clientes = estado(BASE)
+    montar()
+
+    soltar('pio', 'fim-do-dia')
+
+    gravouSoEncaixes({ clienteId: 'pio', encaixeNoDia: { data: HOJE, depoisDe: 'nina' } })
+  })
+
+  it('o primeiro pendente solto no separador também muda de bloco', () => {
+    simulado.clientes = estado(BASE)
+    montar()
+
+    soltar('oto', 'fim-do-dia')
+
+    gravouSoEncaixes({ clienteId: 'oto', encaixeNoDia: { data: HOJE, depoisDe: 'nina' } })
+  })
+
+  it('cliente do dia solto no separador vai para o fim dos clientes do dia', () => {
+    simulado.clientes = estado(BASE)
+    montar()
+
+    soltar('lia', 'fim-do-dia')
+
+    expect(simulado.clientes.definirOrdensNaRota).toHaveBeenCalledExactlyOnceWith([n('lia', 6)])
+    expect(simulado.clientes.definirEncaixesNoDia).not.toHaveBeenCalled()
+  })
+
+  it('quando não cabe mais número, avisa e não grava, também no separador', () => {
+    simulado.clientes = estado([LIA, { ...MIA, ordemNaRota: 9998 }, { ...NINA, ordemNaRota: 9999 }, OTO])
+    montar()
+
+    soltar('lia', 'fim-do-dia')
+
+    expect(screen.getByText('Não cabe mais número nesta posição. Libere números em outros clientes.')).toBeTruthy()
+    naoGravou()
+  })
+
+  it('o separador é alvo de soltura e fica em destaque enquanto um card está sobre ele', () => {
+    simulado.clientes = estado(BASE)
+    const { unmount } = montar()
+    expect(simulado.soltaveis).toContain('fim-do-dia')
+    expect(item('Visitas de dias anteriores').className).not.toContain('bg-danger-soft')
+    unmount()
+
+    simulado.sobreOFim = true
+    montar()
+    expect(item('Visitas de dias anteriores').className).toContain('bg-danger-soft')
+  })
+
+  it('em outra data não há separador, e soltar nele não grava nada', () => {
+    simulado.clientes = estado([{ ...ANA, ordemNaRota: 10 }, { ...GIL, ...encaixe('ana', '2026-10-20') }])
+    montar()
+    escolherDia(/^20 de outubro/)
+    expect(ordem()).toEqual(['Gil', 'Ana'])
+
+    soltar('gil', 'fim-do-dia')
+    naoGravou()
+
+    soltar('gil', 'ana')
+    expect(simulado.clientes.definirOrdensNaRota).toHaveBeenCalledExactlyOnceWith([n('gil', 11)])
+    expect(simulado.clientes.definirEncaixesNoDia).not.toHaveBeenCalled()
+  })
+
+  it('em outra data, arraste sem efeito não grava, e quando não cabe mais número avisa', () => {
+    simulado.clientes = estado([{ ...ANA, ordemNaRota: 10 }, GIL])
+    const { unmount } = montar()
+    escolherDia(/^20 de outubro/)
+    soltar('ana', 'gil')
+    naoGravou()
+    unmount()
+
+    simulado.clientes = estado([{ ...ANA, ordemNaRota: 9999 }, { ...GIL, ordemNaRota: 9998 }])
+    montar()
+    escolherDia(/^20 de outubro/)
+    soltar('gil', 'ana')
+    expect(screen.getByText('Não cabe mais número nesta posição. Libere números em outros clientes.')).toBeTruthy()
+    naoGravou()
+  })
+
+  it('sobre o separador, o anúncio diz "fim dos clientes do dia"', () => {
+    simulado.clientes = estado(BASE)
+    montar()
+    const anuncios = dnd().accessibility?.announcements
+    if (!anuncios) throw new Error('Sem anúncios')
+    const lia = { id: 'lia' } as never
+    const fim = { id: 'fim-do-dia' } as never
+
+    expect(anuncios.onDragOver({ active: lia, over: fim } as never)).toBe('Lia Cruz está no fim dos clientes do dia.')
+    expect(anuncios.onDragEnd({ active: lia, over: fim } as never)).toBe('Lia Cruz foi solto no fim dos clientes do dia.')
+    expect(anuncios.onDragOver({ active: lia, over: { id: 'oto' } } as never)).toBe('Lia Cruz está na posição 4 de 5.')
   })
 })

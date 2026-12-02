@@ -22,6 +22,7 @@ export type ClienteExportavel = {
   rotaDesde?: string
   ordemPorDia?: Record<string, number>
   ordemDoDia?: { data: string; valor: number }
+  encaixeNoDia?: { data: string; depoisDe?: string }
   ordemNaRota?: number
   subOrdemNaRota?: number
   desempateNaRota?: number
@@ -165,6 +166,7 @@ export function paraJSON(
       rotaDesde: cliente.rotaDesde,
       ordemPorDia: cliente.ordemPorDia,
       ordemDoDia: cliente.ordemDoDia,
+      encaixeNoDia: cliente.encaixeNoDia,
       ordemNaRota: cliente.ordemNaRota,
       subOrdemNaRota: cliente.subOrdemNaRota,
       desempateNaRota: cliente.desempateNaRota,
