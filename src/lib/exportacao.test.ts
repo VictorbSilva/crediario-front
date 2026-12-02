@@ -61,6 +61,22 @@ describe('paraCSV', () => {
     expect(linhas.slice(1, 4).map((linha) => linha.split(';')[9])).toEqual(['7', '', '9999'])
   })
 
+  it('leva o subnúmero e o desempate como as duas últimas colunas, nessa ordem, vazias quando não houver', () => {
+    const linhas = paraCSV([
+      cliente({ ordemNaRota: 3, subOrdemNaRota: 1, desempateNaRota: 2 }),
+      cliente({ ordemNaRota: 3, subOrdemNaRota: 999 }),
+      cliente({ ordemNaRota: 3, desempateNaRota: 1 }),
+      cliente({ ordemNaRota: 3 }),
+      cliente(),
+    ]).replace('﻿', '').split('\r\n')
+    const ultimas = (linha: string) => linha.split(';').slice(-2)
+
+    expect(ultimas(linhas[0])).toEqual(['subOrdemNaRota', 'desempateNaRota'])
+    expect(linhas.slice(1, 6).map(ultimas)).toEqual([['1', '2'], ['999', ''], ['', '1'], ['', ''], ['', '']])
+    expect(linhas.slice(1, 6).map((linha) => linha.split(';')[9])).toEqual(['3', '3', '3', '3', ''])
+    expect(linhas.slice(1, 6).every((linha) => linha.split(';').length === 18)).toBe(true)
+  })
+
   it('escapa separador, aspas e quebras de linha também na referência', () => {
     expect(paraCSV([cliente({ referencia: 'Perto; da "padaria"\nAzul' })]))
       .toContain('"Perto; da ""padaria""\nAzul"')
@@ -83,7 +99,7 @@ describe('paraCSV', () => {
     const linhas = paraCSV([cliente()]).replace('﻿', '').split('\r\n')
 
     expect(linhas[0]).toBe(
-      'numero;nome;telefone;cpf;endereco;rua;bairro;cidade;referencia;ordemNaRota;observacao;arquivado;cadastradoEm;criadoEm;atualizadoEm;atualizadoPor',
+      'numero;nome;telefone;cpf;endereco;rua;bairro;cidade;referencia;ordemNaRota;observacao;arquivado;cadastradoEm;criadoEm;atualizadoEm;atualizadoPor;subOrdemNaRota;desempateNaRota',
     )
     expect(linhas[1].startsWith('137;Maria Aparecida Santos;')).toBe(true)
   })
@@ -123,7 +139,7 @@ describe('paraCSV', () => {
   it('deixa a data em branco quando o carimbo ainda não subiu', () => {
     const linha = paraCSV([cliente({ criadoEm: null, atualizadoEm: null })]).split('\r\n')[1]
 
-    expect(linha.endsWith(';;;a1b2c3d4')).toBe(true)
+    expect(linha.endsWith(';;;a1b2c3d4;;')).toBe(true)
   })
 })
 
@@ -170,13 +186,15 @@ describe('paraJSON', () => {
     for (const campo of Object.keys(novos)) expect(conteudo.clientes[1]).not.toHaveProperty(campo)
   })
 
-  it('leva os nove campos de rota presentes no cliente, inclusive a ordem fixa', () => {
+  it('leva os onze campos de rota presentes no cliente, inclusive a ordem fixa, o subnúmero e o desempate', () => {
     const rota = {
       diasDeVisita: [5, 20],
       rotaDesde: '2026-09-21',
       ordemPorDia: { '5': 1024, '20': 2048 },
       ordemDoDia: { data: '2026-09-21', valor: 512 },
       ordemNaRota: 12,
+      subOrdemNaRota: 10,
+      desempateNaRota: 2,
       ultimaMarca: 'visitado' as const,
       ultimaMarcaEm: '2026-09-21',
       ultimoVisitado: '2026-09-21',
@@ -184,8 +202,23 @@ describe('paraJSON', () => {
     }
     const conteudo = JSON.parse(paraJSON([cliente(rota), cliente()], SEM_CARNE, AGORA))
 
+    expect(conteudo.versao).toBe(2)
     expect(conteudo.clientes[0]).toMatchObject(rota)
-    expect(conteudo.clientes[1]).not.toHaveProperty('ordemNaRota')
+    for (const campo of ['ordemNaRota', 'subOrdemNaRota', 'desempateNaRota']) {
+      expect(conteudo.clientes[1]).not.toHaveProperty(campo)
+    }
+  })
+
+  it('leva o subnúmero e o desempate um sem o outro, cada um no seu campo', () => {
+    const conteudo = JSON.parse(paraJSON([
+      cliente({ ordemNaRota: 3, subOrdemNaRota: 1 }),
+      cliente({ ordemNaRota: 3, desempateNaRota: 1 }),
+    ], SEM_CARNE, AGORA))
+
+    expect(conteudo.clientes[0].subOrdemNaRota).toBe(1)
+    expect(conteudo.clientes[0]).not.toHaveProperty('desempateNaRota')
+    expect(conteudo.clientes[1].desempateNaRota).toBe(1)
+    expect(conteudo.clientes[1]).not.toHaveProperty('subOrdemNaRota')
   })
 
   it('embrulha em envelope com versão, para poder evoluir depois', () => {
@@ -433,10 +466,10 @@ describe('resumoDaLista', () => {
 
 describe('detalhes do arquivo que o dono vai abrir', () => {
   it('o CSV leva as datas de sincronização em ISO e termina a última linha com CRLF', () => {
-    const csv = paraCSV([cliente()])
+    const csv = paraCSV([cliente({ subOrdemNaRota: 1, desempateNaRota: 2 })])
 
-    expect(csv.split('\r\n')[1].endsWith(';2026-09-21T18:30:00.000Z;2026-09-21T18:30:00.000Z;a1b2c3d4')).toBe(true)
-    expect(csv.endsWith('a1b2c3d4\r\n')).toBe(true)
+    expect(csv.split('\r\n')[1].endsWith(';2026-09-21T18:30:00.000Z;2026-09-21T18:30:00.000Z;a1b2c3d4;1;2')).toBe(true)
+    expect(csv.endsWith('a1b2c3d4;1;2\r\n')).toBe(true)
   })
 
   it('campo chamado toDate que não é função não é tratado como carimbo', () => {
@@ -483,6 +516,6 @@ describe('cada coluna de data do CSV leva o seu próprio carimbo', () => {
       cliente({ criadoEm: carimbo('2026-09-21T18:30:00.000Z'), atualizadoEm: carimbo('2026-10-02T09:00:00.000Z') }),
     ]).split('\r\n')[1]
 
-    expect(linha.endsWith(';2026-09-21T18:30:00.000Z;2026-10-02T09:00:00.000Z;a1b2c3d4')).toBe(true)
+    expect(linha.endsWith(';2026-09-21T18:30:00.000Z;2026-10-02T09:00:00.000Z;a1b2c3d4;;')).toBe(true)
   })
 })

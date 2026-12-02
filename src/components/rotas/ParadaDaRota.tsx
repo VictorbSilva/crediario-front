@@ -57,12 +57,14 @@ function BotaoDoNumero({
       </button>
     )
   }
+  // Sem largura fixa: `shrink-0` e `whitespace-nowrap` fazem o botão crescer com o número, e
+  // "12.10" fica numa linha só. Quem cede espaço é o nome, que já trunca.
   return (
     <button
       type="button"
       onClick={(evento) => aoNumerar(cliente, evento.currentTarget.getBoundingClientRect())}
       aria-label={`Número de ordem ${numero} de ${cliente.nome}. Trocar`}
-      className={`flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg bg-brand-50 px-2 text-base font-bold tabular-nums text-brand-700 hover:bg-brand-100 ${foco}`}
+      className={`flex min-h-11 min-w-11 shrink-0 items-center justify-center whitespace-nowrap rounded-lg bg-brand-50 px-2 text-base font-bold tabular-nums text-brand-700 hover:bg-brand-100 ${foco}`}
     >
       {numero}
     </button>
