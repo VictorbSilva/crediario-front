@@ -898,3 +898,86 @@ describe('clients — sub-ordem e desempate na rota', () => {
       ))).toBe('permitido')
   })
 })
+
+describe('clients — encaixe no dia', () => {
+  async function semearCliente(clientId: string, extra: Record<string, unknown> = {}) {
+    await semear(clientId, {
+      numero: 7,
+      nome: 'Maria Aparecida Santos',
+      nomeBusca: 'maria aparecida santos',
+      cadastradoEm: '2026-01-01',
+      criadoEm: new Date('2026-01-01'),
+      atualizadoEm: new Date('2026-01-01'),
+      atualizadoPor: 'importacao',
+      ...extra,
+    })
+  }
+
+  function carimbo() {
+    return { atualizadoEm: serverTimestamp(), atualizadoPor: 'celular-do-dono' }
+  }
+
+  const validos: Array<[string, Record<string, unknown>]> = [
+    ['só com data', { data: '2026-12-01' }],
+    ['com data e depoisDe', { data: '2026-12-01', depoisDe: 'c2' }],
+    ['com depoisDe de 1 caractere', { data: '2026-12-01', depoisDe: 'c' }],
+    ['com depoisDe de 64 caracteres', { data: '2026-12-01', depoisDe: 'a'.repeat(64) }],
+  ]
+
+  for (const [caso, valor] of validos) {
+    it(`aceita criar com encaixeNoDia ${caso}`, async () => {
+      expect(await veredito(setDoc(
+          doc(bancoDono(), caminhoCliente('c1')),
+          clienteValido({ encaixeNoDia: valor }),
+        ))).toBe('permitido')
+    })
+
+    it(`aceita gravar encaixeNoDia ${caso} em cliente sem o campo`, async () => {
+      await semearCliente('c1')
+      const referencia = doc(bancoDono(), caminhoCliente('c1'))
+      expect(await veredito(updateDoc(referencia, { encaixeNoDia: valor, ...carimbo() })))
+        .toBe('permitido')
+      expect((await getDoc(referencia)).data()!.encaixeNoDia).toEqual(valor)
+    })
+  }
+
+  it('aceita remover encaixeNoDia com deleteField', async () => {
+    await semearCliente('c1', { encaixeNoDia: { data: '2026-11-30', depoisDe: 'c2' } })
+    const referencia = doc(bancoDono(), caminhoCliente('c1'))
+    expect(await veredito(updateDoc(referencia, { encaixeNoDia: deleteField(), ...carimbo() })))
+      .toBe('permitido')
+    expect((await getDoc(referencia)).data()!).not.toHaveProperty('encaixeNoDia')
+  })
+
+  const invalidos: Array<[string, unknown]> = [
+    ['com chave a mais', { data: '2026-12-01', depoisDe: 'c2', valor: 1 }],
+    ['sem data, só com depoisDe', { depoisDe: 'c2' }],
+    ['vazio', {}],
+    ["com data '2026-13-01'", { data: '2026-13-01' }],
+    ['com data em número', { data: 20261201 }],
+    ["com depoisDe ''", { data: '2026-12-01', depoisDe: '' }],
+    ['com depoisDe de 65 caracteres', { data: '2026-12-01', depoisDe: 'a'.repeat(65) }],
+    ['com depoisDe em número', { data: '2026-12-01', depoisDe: 7 }],
+    ['que não é mapa (string)', '2026-12-01'],
+    ['que não é mapa (lista)', ['2026-12-01', 'c2']],
+    ['null', null],
+  ]
+
+  for (const [caso, valor] of invalidos) {
+    it(`recusa encaixeNoDia ${caso}`, async () => {
+      expect(await veredito(setDoc(
+          doc(bancoDono(), caminhoCliente('c1')),
+          clienteValido({ encaixeNoDia: valor }),
+        ))).toBe('negado')
+    })
+  }
+
+  it('aceita editar o nome de cliente gravado sem encaixeNoDia', async () => {
+    await semearCliente('c1')
+    expect(await veredito(updateDoc(doc(bancoDono(), caminhoCliente('c1')), {
+        nome: 'Maria A. Santos',
+        nomeBusca: 'maria a. santos',
+        ...carimbo(),
+      }))).toBe('permitido')
+  })
+})
