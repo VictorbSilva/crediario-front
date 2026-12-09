@@ -184,44 +184,51 @@ service cloud.firestore {
           ]);
         }
 
-        function tiposValidos() {
-          return dados().numero is int
-            && dados().numero > 0
-            && dados().nome is string
-            && dados().nome.size() > 0
-            && dados().nome.size() <= 120
-            && dados().nomeBusca is string
-            && dados().nomeBusca.size() > 0
-            && dados().nomeBusca.size() <= 120
+        // `mudaram` são as chaves a validar: na criação, todas; na edição, só as que a escrita
+        // muda (o resto já passou por esta regra quando foi gravado). Reavaliar o documento
+        // inteiro a cada edição estourava o limite de 1.000 expressões por requisição em
+        // clientes com muitos campos. Ver docs/armadilhas.md, "Limite de 1.000 expressões".
+        function tiposValidos(mudaram) {
+          return (!('numero' in mudaram)
+                || (dados().numero is int && dados().numero > 0))
+            && (!('nome' in mudaram)
+                || (dados().nome is string
+                    && dados().nome.size() > 0
+                    && dados().nome.size() <= 120))
+            && (!('nomeBusca' in mudaram)
+                || (dados().nomeBusca is string
+                    && dados().nomeBusca.size() > 0
+                    && dados().nomeBusca.size() <= 120))
             && autoriaValida()
-            && ehDataCivil(dados().cadastradoEm)
-            && (!('telefone' in dados())
+            && (!('cadastradoEm' in mudaram) || ehDataCivil(dados().cadastradoEm))
+            && (!('telefone' in mudaram) || !('telefone' in dados())
                 || (dados().telefone is string && dados().telefone.size() <= 40))
-            && (!('telefoneDigits' in dados())
+            && (!('telefoneDigits' in mudaram) || !('telefoneDigits' in dados())
                 || (dados().telefoneDigits is string && dados().telefoneDigits.size() <= 20))
-            && (!('cpf' in dados())
+            && (!('cpf' in mudaram) || !('cpf' in dados())
                 || (dados().cpf is string && dados().cpf.size() <= 20))
-            && (!('cpfDigits' in dados())
+            && (!('cpfDigits' in mudaram) || !('cpfDigits' in dados())
                 || (dados().cpfDigits is string && dados().cpfDigits.size() <= 11))
-            && (!('endereco' in dados())
+            && (!('endereco' in mudaram) || !('endereco' in dados())
                 || (dados().endereco is string && dados().endereco.size() <= 200))
-            && (!('rua' in dados())
+            && (!('rua' in mudaram) || !('rua' in dados())
                 || (dados().rua is string && dados().rua.size() >= 1 && dados().rua.size() <= 120))
-            && (!('bairro' in dados())
+            && (!('bairro' in mudaram) || !('bairro' in dados())
                 || (dados().bairro is string && dados().bairro.size() >= 1 && dados().bairro.size() <= 80))
-            && (!('cidade' in dados())
+            && (!('cidade' in mudaram) || !('cidade' in dados())
                 || (dados().cidade is string && dados().cidade.size() >= 1 && dados().cidade.size() <= 80))
-            && (!('referencia' in dados())
+            && (!('referencia' in mudaram) || !('referencia' in dados())
                 || (dados().referencia is string && dados().referencia.size() >= 1 && dados().referencia.size() <= 120))
-            && (!('proximaCobranca' in dados()) || ehDataCivil(dados().proximaCobranca))
-            && (!('rotaId' in dados())
+            && (!('proximaCobranca' in mudaram) || !('proximaCobranca' in dados())
+                || ehDataCivil(dados().proximaCobranca))
+            && (!('rotaId' in mudaram) || !('rotaId' in dados())
                 || dados().rotaId == null
                 || (dados().rotaId is string && dados().rotaId.size() <= 64))
-            && (!('observacao' in dados())
+            && (!('observacao' in mudaram) || !('observacao' in dados())
                 || (dados().observacao is string && dados().observacao.size() <= 500))
-            && (!('arquivado' in dados())
+            && (!('arquivado' in mudaram) || !('arquivado' in dados())
                 || dados().arquivado is bool)
-            && (!('diasDeVisita' in dados())
+            && (!('diasDeVisita' in mudaram) || !('diasDeVisita' in dados())
                 || (dados().diasDeVisita is list
                     && dados().diasDeVisita.hasOnly([
                       1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
@@ -230,8 +237,9 @@ service cloud.firestore {
                       31
                     ])
                     && dados().diasDeVisita.toSet().size() == dados().diasDeVisita.size()))
-            && (!('rotaDesde' in dados()) || ehDataCivil(dados().rotaDesde))
-            && (!('ordemPorDia' in dados())
+            && (!('rotaDesde' in mudaram) || !('rotaDesde' in dados())
+                || ehDataCivil(dados().rotaDesde))
+            && (!('ordemPorDia' in mudaram) || !('ordemPorDia' in dados())
                 || (dados().ordemPorDia is map
                     && dados().ordemPorDia.keys().hasOnly([
                       '1', '2', '3', '4', '5', '6', '7', '8', '9', '10',
@@ -239,32 +247,35 @@ service cloud.firestore {
                       '21', '22', '23', '24', '25', '26', '27', '28', '29', '30',
                       '31'
                     ])))
-            && (!('ordemDoDia' in dados())
+            && (!('ordemDoDia' in mudaram) || !('ordemDoDia' in dados())
                 || (dados().ordemDoDia is map
                     && dados().ordemDoDia.keys().hasOnly(['data', 'valor'])
                     && dados().ordemDoDia.keys().hasAll(['data', 'valor'])
                     && ehDataCivil(dados().ordemDoDia.data)
                     && dados().ordemDoDia.valor is number))
-            && ('ultimaMarca' in dados()) == ('ultimaMarcaEm' in dados())
-            && (!('ultimaMarca' in dados())
+            && (!mudaram.hasAny(['ultimaMarca', 'ultimaMarcaEm'])
+                || ('ultimaMarca' in dados()) == ('ultimaMarcaEm' in dados()))
+            && (!('ultimaMarca' in mudaram) || !('ultimaMarca' in dados())
                 || dados().ultimaMarca in ['visitado', 'ausente'])
-            && (!('ultimaMarcaEm' in dados()) || ehDataCivil(dados().ultimaMarcaEm))
-            && (!('ultimoVisitado' in dados()) || ehDataCivil(dados().ultimoVisitado))
-            && (!('visitadoAnterior' in dados())
+            && (!('ultimaMarcaEm' in mudaram) || !('ultimaMarcaEm' in dados())
+                || ehDataCivil(dados().ultimaMarcaEm))
+            && (!('ultimoVisitado' in mudaram) || !('ultimoVisitado' in dados())
+                || ehDataCivil(dados().ultimoVisitado))
+            && (!mudaram.hasAny(['visitadoAnterior', 'ultimoVisitado']) || !('visitadoAnterior' in dados())
                 || (ehDataCivil(dados().visitadoAnterior) && 'ultimoVisitado' in dados()))
-            && (!('ordemNaRota' in dados())
+            && (!('ordemNaRota' in mudaram) || !('ordemNaRota' in dados())
                 || (dados().ordemNaRota is int && dados().ordemNaRota >= 1 && dados().ordemNaRota <= 9999))
-            && (!('subOrdemNaRota' in dados())
+            && (!mudaram.hasAny(['subOrdemNaRota', 'ordemNaRota']) || !('subOrdemNaRota' in dados())
                 || ('ordemNaRota' in dados()
                     && dados().subOrdemNaRota is int
                     && dados().subOrdemNaRota >= 1
                     && dados().subOrdemNaRota <= 999))
-            && (!('desempateNaRota' in dados())
+            && (!mudaram.hasAny(['desempateNaRota', 'ordemNaRota']) || !('desempateNaRota' in dados())
                 || ('ordemNaRota' in dados()
                     && dados().desempateNaRota is int
                     && dados().desempateNaRota >= 1
                     && dados().desempateNaRota <= 999))
-            && (!('encaixeNoDia' in dados())
+            && (!('encaixeNoDia' in mudaram) || !('encaixeNoDia' in dados())
                 || (dados().encaixeNoDia is map
                     && dados().encaixeNoDia.keys().hasOnly(['data', 'depoisDe'])
                     && dados().encaixeNoDia.keys().hasAll(['data'])
@@ -284,13 +295,13 @@ service cloud.firestore {
         allow create: if podeAcessar(businessId)
           && camposConhecidos()
           && obrigatoriosPresentes()
-          && tiposValidos()
+          && tiposValidos(dados().keys().toSet())
           && carimboDeCriacao();
 
         allow update: if podeAcessar(businessId)
           && camposConhecidos()
           && obrigatoriosPresentes()
-          && tiposValidos()
+          && tiposValidos(dados().diff(anterior()).affectedKeys())
           && carimboDeEdicao()
           && imutaveisPreservados();
 

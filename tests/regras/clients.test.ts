@@ -981,3 +981,123 @@ describe('clients — encaixe no dia', () => {
       }))).toBe('permitido')
   })
 })
+
+describe('clients — a edição valida só os campos que mudaram', () => {
+  // Cliente com os opcionais acumulados, como o da DAIANA (incidente de 05 a 09/12/2026): a regra
+  // que reavaliava o documento inteiro a cada edição passava do limite de 1.000 expressões por
+  // requisição ao marcar visitado. Ver docs/armadilhas.md, "Limite de 1.000 expressões".
+  const clientePesado = {
+    numero: 412,
+    nome: 'Daiana Pereira Lopes',
+    nomeBusca: 'daiana pereira lopes',
+    telefone: '(11) 98421-0075',
+    telefoneDigits: '11984210075',
+    cpf: '123.456.789-09',
+    cpfDigits: '12345678909',
+    rua: 'Rua das Flores, 120',
+    bairro: 'Centro',
+    cidade: 'São Paulo',
+    referencia: 'Perto da padaria',
+    observacao: 'Prefere ser cobrada de manhã.',
+    arquivado: false,
+    cadastradoEm: '2026-10-02',
+    diasDeVisita: [5, 18, 27],
+    rotaDesde: '2026-10-02',
+    ordemPorDia: { '5': 1000, '18': 2500.5, '27': 3000 },
+    ordemDoDia: { data: '2026-12-05', valor: 1500 },
+    encaixeNoDia: { data: '2026-12-05', depoisDe: 'c2' },
+    ordemNaRota: 3,
+    subOrdemNaRota: 2,
+    desempateNaRota: 1,
+    ultimaMarca: 'ausente',
+    ultimaMarcaEm: '2026-12-05',
+    ultimoVisitado: '2026-11-18',
+    criadoEm: new Date('2026-10-02'),
+    atualizadoEm: new Date('2026-12-05'),
+    atualizadoPor: 'celular-do-dono',
+  }
+
+  function carimbo(atualizadoPor = 'celular-do-dono') {
+    return { atualizadoEm: serverTimestamp(), atualizadoPor }
+  }
+
+  function pesadoSem(...campos: string[]): Record<string, unknown> {
+    return Object.fromEntries(Object.entries(clientePesado).filter(([chave]) => !campos.includes(chave)))
+  }
+
+  async function semearMembroAtivo(uid: string) {
+    await ambiente.withSecurityRulesDisabled(async (contexto) => {
+      await setDoc(doc(contexto.firestore() as unknown as Firestore, caminhoMembro(uid)), {
+        ...membroValido(),
+        criadoEm: new Date('2026-11-01T12:00:00Z'),
+        atualizadoEm: new Date('2026-11-01T12:00:00Z'),
+      })
+    })
+  }
+
+  const marcarVisitado = {
+    ultimaMarca: 'visitado',
+    ultimaMarcaEm: '2026-12-09',
+    ultimoVisitado: '2026-12-09',
+    visitadoAnterior: '2026-11-18',
+  }
+
+  it('aceita o dono marcando visitado, com visitadoAnterior, no cliente pesado', async () => {
+    await semear('c1', clientePesado)
+    const referencia = doc(bancoDono(), caminhoCliente('c1'))
+    expect(await veredito(updateDoc(referencia, { ...marcarVisitado, ...carimbo() }))).toBe('permitido')
+    expect((await getDoc(referencia)).data()).toMatchObject(marcarVisitado)
+  })
+
+  it('aceita o membro ativo marcando visitado, com visitadoAnterior, no cliente pesado', async () => {
+    await semearMembroAtivo('funcionario-1')
+    await semear('c1', clientePesado)
+    const banco = ambiente.authenticatedContext('funcionario-1', {}).firestore() as unknown as Firestore
+    expect(await veredito(updateDoc(
+        doc(banco, caminhoCliente('c1')),
+        { ...marcarVisitado, ...carimbo('celular-do-funcionario') },
+      ))).toBe('permitido')
+  })
+
+  it('aceita o dono marcando ausente no cliente pesado', async () => {
+    await semear('c1', clientePesado)
+    expect(await veredito(updateDoc(
+        doc(bancoDono(), caminhoCliente('c1')),
+        { ultimaMarca: 'ausente', ultimaMarcaEm: '2026-12-09', ...carimbo() },
+      ))).toBe('permitido')
+  })
+
+  for (const campo of ['subOrdemNaRota', 'desempateNaRota']) {
+    it(`recusa tirar só o ordemNaRota de quem tem ${campo}`, async () => {
+      await semear('c1', { ...pesadoSem('subOrdemNaRota', 'desempateNaRota'), [campo]: 2 })
+      expect(await veredito(updateDoc(
+          doc(bancoDono(), caminhoCliente('c1')),
+          { ordemNaRota: deleteField(), ...carimbo() },
+        ))).toBe('negado')
+    })
+  }
+
+  it('recusa tirar só o ultimoVisitado de quem tem visitadoAnterior', async () => {
+    await semear('c1', { ...clientePesado, visitadoAnterior: '2026-11-05' })
+    expect(await veredito(updateDoc(
+        doc(bancoDono(), caminhoCliente('c1')),
+        { ultimoVisitado: deleteField(), ...carimbo() },
+      ))).toBe('negado')
+  })
+
+  it('recusa gravar só ultimaMarca em quem não tem ultimaMarcaEm', async () => {
+    await semear('c1', pesadoSem('ultimaMarca', 'ultimaMarcaEm'))
+    expect(await veredito(updateDoc(
+        doc(bancoDono(), caminhoCliente('c1')),
+        { ultimaMarca: 'visitado', ...carimbo() },
+      ))).toBe('negado')
+  })
+
+  it('aceita mudar só ultimaMarcaEm em quem já tem ultimaMarca', async () => {
+    await semear('c1', clientePesado)
+    expect(await veredito(updateDoc(
+        doc(bancoDono(), caminhoCliente('c1')),
+        { ultimaMarcaEm: '2026-12-09', ...carimbo() },
+      ))).toBe('permitido')
+  })
+})
