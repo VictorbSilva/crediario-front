@@ -408,6 +408,67 @@ motivo dos de `ordemNaRota`.
 — referente a firestore.rules, `match /clients/{clientId}`, e tests/regras/clients.test.ts,
 `describe('clients — ordem na rota')` e `describe('clients — sub-ordem e desempate na rota')`
 
+### Limite de 1.000 expressões — a edição valida só o que muda (09/12/2026)
+
+> **AVISO**
+> **O Firestore avalia no máximo 1.000 expressões por requisição de regra**
+> (firebase.google.com/docs/firestore/quotas, tabela "Security rules"). Passar do limite não é
+> negação, é **erro de avaliação** — o console mostra em "Erros", não em "Negações" —, e erro em
+> regra recusa a escrita do mesmo jeito.
+
+Incidente de 05 a 09/12/2026: marcar visitado na cliente DAIANA (`loja-principal`) era recusado
+sempre, e marcar ausente nela passava. O documento era válido campo a campo. Até então,
+`tiposValidos()` reavaliava **todos** os campos presentes a cada update, e um cliente que acumulou
+opcionais (`diasDeVisita`, `ordemDoDia`, `encaixeNoDia`, `ordemNaRota`, endereço, CPF, telefone)
+chegava perto do limite. A gravação de visitado soma a validação do `visitadoAnterior` e passava.
+Quem grava como funcionário paga mais, porque `membroAtivo()` também conta.
+
+**A correção:** `tiposValidos(mudaram)` recebe o conjunto de chaves a validar.
+
+- Em `allow create`, `mudaram` é `dados().keys().toSet()`: **na criação, tudo é validado**, como
+  antes.
+- Em `allow update`, `mudaram` é `dados().diff(anterior()).affectedKeys()`: **na edição, só o que a
+  escrita muda.** O que já está gravado passou por esta regra quando foi gravado. A escrita por
+  `FieldPath` (`ordemPorDia.5`) aparece em `affectedKeys()` como a chave de cima, `ordemPorDia`, e
+  a checagem das chaves do mapa continua valendo.
+- Cada campo opcional começa por `!('campo' in mudaram) ||` e segue com a validação de sempre. As
+  validações que **ligam campos** usam `!mudaram.hasAny([todos os campos envolvidos]) ||`, para
+  valer quando só um dos lados muda: `ultimaMarca` com `ultimaMarcaEm`; `visitadoAnterior` com
+  `ultimoVisitado`; `subOrdemNaRota` e `desempateNaRota` com `ordemNaRota`. Guardar a ligação só
+  pelo próprio campo deixaria passar, por exemplo, apagar só o `ultimoVisitado` de quem tem
+  `visitadoAnterior`.
+- Continuam sempre avaliados: `camposConhecidos()`, `obrigatoriosPresentes()`, `autoriaValida()`,
+  os carimbos e `imutaveisPreservados()`. `numero`, `nome`, `nomeBusca` e `cadastradoEm` também
+  são guardados por `mudaram`.
+
+**Consequência:** um valor inválido que tenha entrado por fora da regra (pelo console, que não
+passa por ela) não trava mais as edições dos outros campos do cliente; ele só é recusado quando a
+escrita mexe nele.
+
+> **AVISO**
+> **Toda validação nova de cliente segue esse padrão:** `!('campo' in mudaram) ||` na frente, ou
+> `!mudaram.hasAny([...]) ||` com todos os campos envolvidos quando ela liga campos. Uma validação
+> sem guarda volta a ser cobrada em toda edição, e o limite volta a chegar mais cedo.
+>
+> As outras coleções (`sales`, `installments`, `payments`, `membros`) continuam validando o
+> documento inteiro: seus documentos são menores e não acumulam campos ao longo do uso.
+
+**O emulador aplica o limite.** O cliente pesado de `describe('clients — a edição valida só os
+campos que mudaram')` tem mais opcionais que o da DAIANA, e com a regra antiga até marcar ausente
+nele estourava no emulador, com a mensagem *"Unable to evaluate the expression as the maximum of
+1000 expressions to evaluate has been reached"*. Mesmo assim, a prova em produção é o Playground
+do console (ou o script de teste do Cloud Shell) com o texto novo, antes de publicar: a contagem
+do emulador não tem garantia de ser idêntica à do servidor.
+
+Verificado por mutação à mão em 09/12/2026: guardar a ligação só pelo próprio campo derruba
+`recusa tirar só o ultimoVisitado de quem tem visitadoAnterior`, `recusa tirar só o ordemNaRota
+de quem tem subOrdemNaRota` / `desempateNaRota` e (guardando só por `ultimaMarcaEm`) `recusa
+gravar só ultimaMarca em quem não tem ultimaMarcaEm`; voltar o update a validar
+`dados().keys().toSet()` derruba os quatro testes de aceite do cliente pesado.
+
+— referente a firestore.rules, `match /clients/{clientId}`, `tiposValidos(mudaram)`, e
+tests/regras/clients.test.ts, `describe('clients — a edição valida só os campos que mudaram')`
+
 ## firestore.rules — sales, installments e payments
 
 Nascidas em 21/09/2026, com regra e teste no mesmo commit. Os helpers `dados()`,
