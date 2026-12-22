@@ -982,6 +982,96 @@ describe('clients — encaixe no dia', () => {
   })
 })
 
+describe('clients — ausência anterior', () => {
+  function carimbo() {
+    return { atualizadoEm: serverTimestamp(), atualizadoPor: 'celular-do-dono' }
+  }
+
+  async function semearCliente(clientId: string, extra: Record<string, unknown> = {}) {
+    await semear(clientId, {
+      numero: 7,
+      nome: 'Maria Aparecida Santos',
+      nomeBusca: 'maria aparecida santos',
+      cadastradoEm: '2026-01-01',
+      criadoEm: new Date('2026-01-01'),
+      atualizadoEm: new Date('2026-01-01'),
+      atualizadoPor: 'importacao',
+      ...extra,
+    })
+  }
+
+  it('aceita criar com ausenteAnterior', async () => {
+    expect(await veredito(setDoc(
+        doc(bancoDono(), caminhoCliente('c1')),
+        clienteValido({ ausenteAnterior: '2026-12-07' }),
+      ))).toBe('permitido')
+  })
+
+  it('aceita gravar ausenteAnterior em cliente que não o tinha', async () => {
+    await semearCliente('c1')
+    const referencia = doc(bancoDono(), caminhoCliente('c1'))
+    expect(await veredito(updateDoc(referencia, { ausenteAnterior: '2026-12-07', ...carimbo() }))).toBe('permitido')
+    expect((await getDoc(referencia)).data()!.ausenteAnterior).toBe('2026-12-07')
+  })
+
+  it('aceita remover ausenteAnterior com deleteField', async () => {
+    await semearCliente('c1', { ausenteAnterior: '2026-12-07' })
+    const referencia = doc(bancoDono(), caminhoCliente('c1'))
+    expect(await veredito(updateDoc(referencia, { ausenteAnterior: deleteField(), ...carimbo() }))).toBe('permitido')
+    expect((await getDoc(referencia)).data()).not.toHaveProperty('ausenteAnterior')
+  })
+
+  // É o que grava, ao desmarcar, um aparelho ainda com o app que não conhece ausenteAnterior.
+  it('aceita apagar ultimaMarca e ultimaMarcaEm mantendo ausenteAnterior', async () => {
+    await semearCliente('c1', {
+      ultimaMarca: 'ausente',
+      ultimaMarcaEm: '2026-12-08',
+      ausenteAnterior: '2026-12-07',
+    })
+    const referencia = doc(bancoDono(), caminhoCliente('c1'))
+    expect(await veredito(updateDoc(referencia, {
+        ultimaMarca: deleteField(),
+        ultimaMarcaEm: deleteField(),
+        ...carimbo(),
+      }))).toBe('permitido')
+    const gravado = (await getDoc(referencia)).data()
+    expect(gravado).not.toHaveProperty('ultimaMarca')
+    expect(gravado).toHaveProperty('ausenteAnterior', '2026-12-07')
+  })
+
+  const invalidos: Array<[string, unknown]> = [
+    ["'2026-13-01'", '2026-13-01'],
+    ['em número', 20261207],
+    ['nulo', null],
+  ]
+
+  for (const [caso, valor] of invalidos) {
+    it(`recusa criar com ausenteAnterior ${caso}`, async () => {
+      expect(await veredito(setDoc(
+          doc(bancoDono(), caminhoCliente('c1')),
+          clienteValido({ ausenteAnterior: valor }),
+        ))).toBe('negado')
+    })
+
+    it(`recusa atualizar com ausenteAnterior ${caso}`, async () => {
+      await semearCliente('c1')
+      expect(await veredito(updateDoc(
+          doc(bancoDono(), caminhoCliente('c1')),
+          { ausenteAnterior: valor, ...carimbo() },
+        ))).toBe('negado')
+    })
+  }
+
+  it('aceita editar o nome de cliente gravado sem ausenteAnterior', async () => {
+    await semearCliente('c1')
+    expect(await veredito(updateDoc(doc(bancoDono(), caminhoCliente('c1')), {
+        nome: 'Maria A. Santos',
+        nomeBusca: 'maria a. santos',
+        ...carimbo(),
+      }))).toBe('permitido')
+  })
+})
+
 describe('clients — a edição valida só os campos que mudaram', () => {
   // Cliente com os opcionais acumulados, como o da DAIANA (incidente de 05 a 09/12/2026): a regra
   // que reavaliava o documento inteiro a cada edição passava do limite de 1.000 expressões por
@@ -1056,6 +1146,25 @@ describe('clients — a edição valida só os campos que mudaram', () => {
     expect(await veredito(updateDoc(
         doc(banco, caminhoCliente('c1')),
         { ...marcarVisitado, ...carimbo('celular-do-funcionario') },
+      ))).toBe('permitido')
+  })
+
+  const marcarVisitadoAposAusencia = { ...marcarVisitado, ausenteAnterior: '2026-12-05' }
+
+  it('aceita o dono marcando visitado, com visitadoAnterior e ausenteAnterior, no cliente pesado', async () => {
+    await semear('c1', clientePesado)
+    const referencia = doc(bancoDono(), caminhoCliente('c1'))
+    expect(await veredito(updateDoc(referencia, { ...marcarVisitadoAposAusencia, ...carimbo() }))).toBe('permitido')
+    expect((await getDoc(referencia)).data()).toMatchObject(marcarVisitadoAposAusencia)
+  })
+
+  it('aceita o membro ativo marcando visitado, com visitadoAnterior e ausenteAnterior, no cliente pesado', async () => {
+    await semearMembroAtivo('funcionario-1')
+    await semear('c1', clientePesado)
+    const banco = ambiente.authenticatedContext('funcionario-1', {}).firestore() as unknown as Firestore
+    expect(await veredito(updateDoc(
+        doc(banco, caminhoCliente('c1')),
+        { ...marcarVisitadoAposAusencia, ...carimbo('celular-do-funcionario') },
       ))).toBe('permitido')
   })
 
