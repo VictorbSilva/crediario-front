@@ -92,26 +92,26 @@ describe('agendaRecente', () => {
 describe('estadoNaRota', () => {
   it('fica pendente sem atraso no dia agendado', () => {
     expect(rotas.estadoNaRota(cliente(), '2026-10-05')).toEqual({
-      situacao: 'pendente', atrasado: false, agendadoPara: '2026-10-05', diaAgendado: 5, ausenteHoje: false,
+      situacao: 'pendente', atrasado: false, agendadoPara: '2026-10-05', diaAgendado: 5, ausenteHoje: false, ausenteEm: null,
     })
   })
 
   it('fica pendente e atrasado depois da agenda', () => {
     expect(rotas.estadoNaRota(cliente(), '2026-10-07')).toEqual({
-      situacao: 'pendente', atrasado: true, agendadoPara: '2026-10-05', diaAgendado: 5, ausenteHoje: false,
+      situacao: 'pendente', atrasado: true, agendadoPara: '2026-10-05', diaAgendado: 5, ausenteHoje: false, ausenteEm: null,
     })
   })
 
   it.each([
-    ['2026-10-06', false], ['2026-10-07', true],
-  ])('ausente em %s não encerra a pendência', (ultimaMarcaEm, ausenteHoje) => {
+    ['2026-10-06', false, '2026-10-06'], ['2026-10-07', true, null],
+  ])('ausente em %s não encerra a pendência', (ultimaMarcaEm, ausenteHoje, ausenteEm) => {
     expect(rotas.estadoNaRota(cliente({ ultimaMarca: 'ausente', ultimaMarcaEm }), '2026-10-07'))
-      .toEqual({ situacao: 'pendente', atrasado: true, agendadoPara: '2026-10-05', diaAgendado: 5, ausenteHoje })
+      .toEqual({ situacao: 'pendente', atrasado: true, agendadoPara: '2026-10-05', diaAgendado: 5, ausenteHoje, ausenteEm })
   })
 
   it('mantém visitado hoje mesmo com a agenda anterior', () => {
     expect(rotas.estadoNaRota(cliente({ ultimoVisitado: '2026-10-07' }), '2026-10-07'))
-      .toEqual({ situacao: 'visitado', atrasado: true, agendadoPara: '2026-10-05', diaAgendado: 5, ausenteHoje: false })
+      .toEqual({ situacao: 'visitado', atrasado: true, agendadoPara: '2026-10-05', diaAgendado: 5, ausenteHoje: false, ausenteEm: null })
   })
 
   it.each(['2026-10-05', '2026-10-06'])('sai da rota se a visita %s já cobriu a agenda', (ultimoVisitado) => {
@@ -120,7 +120,7 @@ describe('estadoNaRota', () => {
 
   it('carrega a pendência para o mês seguinte', () => {
     expect(rotas.estadoNaRota(cliente({ diasDeVisita: [30], ultimoVisitado: '2026-09-30' }), '2026-11-02'))
-      .toEqual({ situacao: 'pendente', atrasado: true, agendadoPara: '2026-10-30', diaAgendado: 30, ausenteHoje: false })
+      .toEqual({ situacao: 'pendente', atrasado: true, agendadoPara: '2026-10-30', diaAgendado: 30, ausenteHoje: false, ausenteEm: null })
   })
 
   it('arquivado fica fora mesmo visitado hoje', () => {
@@ -130,7 +130,53 @@ describe('estadoNaRota', () => {
 
   it('sem agenda fica fora mesmo visitado hoje', () => {
     expect(rotas.estadoNaRota(cliente({ diasDeVisita: [], ultimoVisitado: '2026-10-07' }), '2026-10-07'))
-      .toEqual({ situacao: 'fora', atrasado: false, agendadoPara: null, diaAgendado: null, ausenteHoje: false })
+      .toEqual({ situacao: 'fora', atrasado: false, agendadoPara: null, diaAgendado: null, ausenteHoje: false, ausenteEm: null })
+  })
+
+  // Agendado para 05/10; hoje é 07/10.
+  describe('ausenteEm: a ausência de dia anterior', () => {
+    const hoje = '2026-10-07'
+    const ausenteEm = (campos: Partial<ClienteNaRota>, data = hoje) => rotas.estadoNaRota(cliente(campos), data).ausenteEm
+
+    it.each(['2026-10-05', '2026-10-06'])('é %s quando a ausência foi nesse dia, da data agendada até ontem', (ultimaMarcaEm) => {
+      expect(ausenteEm({ ultimaMarca: 'ausente', ultimaMarcaEm })).toBe(ultimaMarcaEm)
+    })
+
+    it('é null quando a ausência é anterior à data agendada: foi de outra visita', () => {
+      expect(ausenteEm({ ultimaMarca: 'ausente', ultimaMarcaEm: '2026-10-04' })).toBeNull()
+      expect(ausenteEm({ ultimaMarca: 'ausente', ultimaMarcaEm: hoje, ausenteAnterior: '2026-10-04' })).toBeNull()
+    })
+
+    it('é null quando o cliente não está atrasado ou não tem agenda', () => {
+      expect(ausenteEm({ ultimaMarca: 'ausente', ultimaMarcaEm: '2026-10-04' }, '2026-10-05')).toBeNull()
+      expect(ausenteEm({ diasDeVisita: [], ultimaMarca: 'ausente', ultimaMarcaEm: '2026-10-06' })).toBeNull()
+    })
+
+    it('é null quando a única ausência é a de hoje, ou de um dia que ainda não chegou', () => {
+      expect(ausenteEm({ ultimaMarca: 'ausente', ultimaMarcaEm: hoje })).toBeNull()
+      expect(ausenteEm({ ultimaMarca: 'ausente', ultimaMarcaEm: '2026-10-08' })).toBeNull()
+      expect(ausenteEm({ ultimaMarca: 'ausente', ultimaMarcaEm: hoje, ausenteAnterior: hoje })).toBeNull()
+    })
+
+    it('é null quando a marca de dia anterior é Visitado', () => {
+      expect(ausenteEm({ ultimaMarca: 'visitado', ultimaMarcaEm: '2026-10-06' })).toBeNull()
+    })
+
+    it.each([
+      { ultimaMarca: 'visitado', ultimoVisitado: hoje }, { ultimaMarca: 'ausente' },
+    ] satisfies Partial<ClienteNaRota>[])('com marca de hoje, é a data guardada em ausenteAnterior (%j)', (campos) => {
+      expect(rotas.estadoNaRota(cliente({ ...campos, ultimaMarcaEm: hoje, ausenteAnterior: '2026-10-06' }), hoje)).toEqual({
+        situacao: campos.ultimaMarca === 'visitado' ? 'visitado' : 'pendente', atrasado: true,
+        agendadoPara: '2026-10-05', diaAgendado: 5,
+        ausenteHoje: campos.ultimaMarca === 'ausente', ausenteEm: '2026-10-06',
+      })
+    })
+
+    // O app anterior, ao desmarcar, apaga as duas marcas e deixa ausenteAnterior para trás.
+    it('sem marca de hoje, ausenteAnterior não conta', () => {
+      expect(ausenteEm({ ausenteAnterior: '2026-10-06' })).toBeNull()
+      expect(ausenteEm({ ultimaMarca: 'ausente', ultimaMarcaEm: '2026-10-05', ausenteAnterior: '2026-10-06' })).toBe('2026-10-05')
+    })
   })
 })
 
@@ -244,6 +290,70 @@ describe('marcarAusente', () => {
   })
 })
 
+describe('marcar guarda a ausência de dia anterior', () => {
+  const hoje = '2026-10-07'
+  const ontem = '2026-10-06'
+  const ausenteOntem = { ultimaMarca: 'ausente', ultimaMarcaEm: ontem } as const
+
+  it('Visitado e Ausente guardam em ausenteAnterior a data que a marca de hoje sobrescreve, sem modificar o cliente', () => {
+    const c = cliente(ausenteOntem)
+    const antes = structuredClone(c)
+    expect(rotas.marcarVisitado(c, hoje)).toEqual({
+      definir: { ultimaMarca: 'visitado', ultimaMarcaEm: hoje, ultimoVisitado: hoje, ausenteAnterior: ontem },
+      remover: ['visitadoAnterior'],
+    })
+    expect(rotas.marcarAusente(c, hoje)).toEqual({
+      definir: { ultimaMarca: 'ausente', ultimaMarcaEm: hoje, ausenteAnterior: ontem }, remover: [],
+    })
+    expect(c).toEqual(antes)
+  })
+
+  it('Visitado guarda a visita e a ausência anteriores juntas', () => {
+    expect(rotas.marcarVisitado(cliente({ ...ausenteOntem, ultimoVisitado: '2026-09-05' }), hoje)).toEqual({
+      definir: {
+        ultimaMarca: 'visitado', ultimaMarcaEm: hoje, ultimoVisitado: hoje,
+        visitadoAnterior: '2026-09-05', ausenteAnterior: ontem,
+      },
+      remover: [],
+    })
+  })
+
+  it('a ausência de ontem substitui um ausenteAnterior mais velho', () => {
+    const c = cliente({ ...ausenteOntem, ausenteAnterior: '2026-09-06' })
+    expect(rotas.marcarVisitado(c, hoje).definir.ausenteAnterior).toBe(ontem)
+    expect(rotas.marcarAusente(c, hoje).definir.ausenteAnterior).toBe(ontem)
+  })
+
+  it('com marca de hoje, ausenteAnterior não é tocado', () => {
+    const ausenteHoje = cliente({ ultimaMarca: 'ausente', ultimaMarcaEm: hoje, ausenteAnterior: ontem })
+    expect(rotas.marcarAusente(ausenteHoje, hoje)).toEqual({
+      definir: { ultimaMarca: 'ausente', ultimaMarcaEm: hoje }, remover: [],
+    })
+    expect(rotas.marcarVisitado(ausenteHoje, hoje)).toEqual({
+      definir: { ultimaMarca: 'visitado', ultimaMarcaEm: hoje, ultimoVisitado: hoje }, remover: ['visitadoAnterior'],
+    })
+    const visitadoHoje = cliente({
+      ultimaMarca: 'visitado', ultimaMarcaEm: hoje, ultimoVisitado: hoje, ausenteAnterior: ontem,
+    })
+    expect(rotas.marcarVisitado(visitadoHoje, hoje)).toEqual({
+      definir: { ultimaMarca: 'visitado', ultimaMarcaEm: hoje, ultimoVisitado: hoje }, remover: [],
+    })
+  })
+
+  it.each([
+    {}, { ultimaMarca: 'visitado', ultimaMarcaEm: '2026-10-01' },
+  ] satisfies Partial<ClienteNaRota>[])('ausenteAnterior velho, sem ausência de antes, é apagado (%j)', (campos) => {
+    const c = cliente({ ...campos, ausenteAnterior: ontem })
+    expect(rotas.marcarVisitado(c, hoje)).toEqual({
+      definir: { ultimaMarca: 'visitado', ultimaMarcaEm: hoje, ultimoVisitado: hoje },
+      remover: ['visitadoAnterior', 'ausenteAnterior'],
+    })
+    expect(rotas.marcarAusente(c, hoje)).toEqual({
+      definir: { ultimaMarca: 'ausente', ultimaMarcaEm: hoje }, remover: ['ausenteAnterior'],
+    })
+  })
+})
+
 describe('desmarcar', () => {
   const hoje = '2026-10-07'
 
@@ -295,6 +405,33 @@ describe('desmarcar', () => {
     expect(rotas.estadoNaRota(desmarcado, hoje)).toEqual(rotas.estadoNaRota(c, hoje))
   })
 
+  describe('com ausência de dia anterior', () => {
+    const ausenteOntem = cliente({ ultimoVisitado: '2026-09-05', ultimaMarca: 'ausente', ultimaMarcaEm: '2026-10-06' })
+    const marcar = (c: ClienteNaRota, ...marcas: ('marcarVisitado' | 'marcarAusente')[]) =>
+      marcas.reduce((atual, marca) => aplicar(atual, rotas[marca](atual, hoje)), c)
+
+    it('devolve a ausência no mesmo update, em vez de apagar as duas marcas', () => {
+      expect(rotas.desmarcar(marcar(ausenteOntem, 'marcarVisitado'), hoje)).toEqual({
+        definir: { ultimoVisitado: '2026-09-05', ultimaMarca: 'ausente', ultimaMarcaEm: '2026-10-06' },
+        remover: ['visitadoAnterior', 'ausenteAnterior'],
+      })
+      expect(rotas.desmarcar(marcar(ausenteOntem, 'marcarAusente'), hoje)).toEqual({
+        definir: { ultimaMarca: 'ausente', ultimaMarcaEm: '2026-10-06' }, remover: ['ausenteAnterior'],
+      })
+    })
+
+    it.each([
+      [['marcarVisitado']], [['marcarAusente']], [['marcarVisitado', 'marcarVisitado']],
+      [['marcarAusente', 'marcarAusente']], [['marcarAusente', 'marcarVisitado']],
+    ] satisfies [('marcarVisitado' | 'marcarAusente')[]][])('marcar (%j) e desmarcar devolve o cliente exatamente como era', (marcas) => {
+      for (const c of [ausenteOntem, cliente({ ultimaMarca: 'ausente', ultimaMarcaEm: '2026-10-06' })]) {
+        const marcado = marcar(c, ...marcas)
+        expect(marcado).not.toEqual(c)
+        expect(aplicar(marcado, rotas.desmarcar(marcado, hoje))).toStrictEqual(c)
+      }
+    })
+  })
+
   it('visitar duas vezes no mesmo dia preserva a visita anterior para desfazer', () => {
     const c = cliente({ ultimoVisitado: '2026-09-05' })
     const primeira = aplicar(c, rotas.marcarVisitado(c, hoje))
@@ -315,7 +452,7 @@ describe('visita no futuro é ignorada (C3)', () => {
 
   it('mantém o cliente pendente e presente na rota de hoje', () => {
     expect(rotas.estadoNaRota(c, hoje)).toEqual({
-      situacao: 'pendente', atrasado: false, agendadoPara: hoje, diaAgendado: 13, ausenteHoje: false,
+      situacao: 'pendente', atrasado: false, agendadoPara: hoje, diaAgendado: 13, ausenteHoje: false, ausenteEm: null,
     })
     expect(rotas.rotaDeHojeFixa([c], hoje).itens.map((item) => item.cliente.id)).toEqual([c.id])
   })
@@ -388,7 +525,7 @@ describe('próxima cobrança na rota (E7)', () => {
     cliente({ id: String(numero), numero, diasDeVisita: [12], ...campos })
   const deCobranca = (numero: number, campos: Partial<ClienteNaRota> = {}) =>
     cliente({ id: `cobranca-${numero}`, numero, diasDeVisita: undefined, proximaCobranca: hoje, ...campos })
-  const pendenteSemDia = { situacao: 'pendente', atrasado: false, agendadoPara: hoje, diaAgendado: null, ausenteHoje: false }
+  const pendenteSemDia = { situacao: 'pendente', atrasado: false, agendadoPara: hoje, diaAgendado: null, ausenteHoje: false, ausenteEm: null }
 
   it('agendaRecente: a cobrança até hoje é candidata sem dia, a futura não, e a antiga fica até a visita', () => {
     expect(rotas.agendaRecente(deCobranca(1), hoje)).toEqual({ data: hoje, dia: null })
@@ -408,7 +545,7 @@ describe('próxima cobrança na rota (E7)', () => {
     const { itens, inicioDosAtrasados } = rotas.rotaDeHojeFixa([deCobranca(2, { proximaCobranca: ontem }), doDia(1)], hoje)
     expect(itens.map((item) => item.cliente.id)).toEqual(['1', 'cobranca-2'])
     expect(itens[1].estado).toEqual({
-      situacao: 'pendente', atrasado: true, agendadoPara: ontem, diaAgendado: null, ausenteHoje: false,
+      situacao: 'pendente', atrasado: true, agendadoPara: ontem, diaAgendado: null, ausenteHoje: false, ausenteEm: null,
     })
     expect(inicioDosAtrasados).toBe(1)
   })
@@ -424,10 +561,10 @@ describe('próxima cobrança na rota (E7)', () => {
   it('dia de visita 5 e cobrança no mesmo dia 5: aparece uma vez, com o dia 5', () => {
     const c = cliente({ diasDeVisita: [5], proximaCobranca: '2026-10-05' })
     expect(rotas.rotaDeHojeFixa([c], '2026-10-05').itens.map((item) => item.estado)).toEqual([{
-      situacao: 'pendente', atrasado: false, agendadoPara: '2026-10-05', diaAgendado: 5, ausenteHoje: false,
+      situacao: 'pendente', atrasado: false, agendadoPara: '2026-10-05', diaAgendado: 5, ausenteHoje: false, ausenteEm: null,
     }])
     expect(rotas.estadoNaRota(c, hoje)).toEqual({
-      situacao: 'pendente', atrasado: true, agendadoPara: '2026-10-05', diaAgendado: 5, ausenteHoje: false,
+      situacao: 'pendente', atrasado: true, agendadoPara: '2026-10-05', diaAgendado: 5, ausenteHoje: false, ausenteEm: null,
     })
   })
 
@@ -1133,6 +1270,9 @@ describe('encaixe no dia', () => {
     fixo(id, numero, ordemNaRota, campos)
   const pendente = (id: string, numero: number, ordemNaRota?: number, campos: CamposDeTeste = {}) =>
     fixo(id, numero, ordemNaRota, { diasDeVisita: [3], ...campos })
+  // "Cinza": o pendente marcado ausente em dia anterior, que fica na seção do dia.
+  const cinza = (id: string, numero: number, ordemNaRota?: number, campos: CamposDeTeste = {}) =>
+    pendente(id, numero, ordemNaRota, { ultimaMarca: 'ausente', ultimaMarcaEm: ONTEM, ...campos })
   const em = (depoisDe?: string, data = HOJE) => (depoisDe === undefined ? { data } : { data, depoisDe })
   const encaixe = (depoisDe?: string, data = HOJE): CamposDeTeste => ({ encaixeNoDia: em(depoisDe, data) })
   const rota = (clientes: readonly ClienteNaRota[]) => rotas.rotaDeHojeFixa(clientes, HOJE)
@@ -1230,6 +1370,76 @@ describe('encaixe no dia', () => {
       const antes = structuredClone(clientes)
       rota(clientes)
       expect(clientes).toEqual(antes)
+    })
+  })
+
+  describe('rotaDeHojeFixa com ausente de dia anterior', () => {
+    const base = [deHoje('A', 1, 10), deHoje('B', 2, 20), pendente('P', 4, 5), pendente('Q', 5)]
+
+    it('fica na seção do dia, na ordem do número, e o pendente sem marca continua nos pendentes', () => {
+      const clientes = [...base, cinza('C15', 6, 15), cinza('C-sem', 7), cinza('C30', 8, 30)]
+      const esperado = ['C-sem', 'A', 'C15', 'B', 'C30', 'Q', 'P']
+      const { itens, inicioDosAtrasados } = rota(clientes)
+      expect(itens.map((item) => item.cliente.id)).toEqual(esperado)
+      expect(inicioDosAtrasados).toBe(5)
+      expect(itens[2]).toEqual({ cliente: clientes[4], estado: rotas.estadoNaRota(clientes[4], HOJE), encaixado: false })
+      expect(itens[2].estado).toMatchObject({ situacao: 'pendente', atrasado: true, ausenteEm: ONTEM })
+      expect(ids([...clientes].reverse())).toEqual(esperado)
+    })
+
+    it('ausente antes da data agendada continua nos pendentes: a ausência foi de outra visita', () => {
+      const { itens, inicioDosAtrasados } = rota([...base, cinza('OUTRA', 6, 15, { ultimaMarcaEm: '2026-10-02' })])
+      expect(itens.map((item) => item.cliente.id)).toEqual(['A', 'B', 'Q', 'P', 'OUTRA'])
+      expect(inicioDosAtrasados).toBe(2)
+    })
+
+    it('com todos os atrasados em cinza o início é -1, com ou sem cliente do dia', () => {
+      expect(rota([deHoje('A', 1, 10), cinza('C', 6, 5)]).inicioDosAtrasados).toBe(-1)
+      expect(rota([cinza('C', 6, 5)]).inicioDosAtrasados).toBe(-1)
+    })
+
+    it('encaixe de hoje é ignorado: fica no lugar do número dele', () => {
+      const { itens, inicioDosAtrasados } = rota([...base, cinza('C', 6, 15, encaixe('B'))])
+      expect(itens.map((item) => [item.cliente.id, item.encaixado])).toEqual([
+        ['A', false], ['C', false], ['B', false], ['Q', false], ['P', false],
+      ])
+      expect(inicioDosAtrasados).toBe(3)
+    })
+
+    it.each([
+      [['marcarVisitado']], [['marcarAusente']], [['marcarAusente', 'marcarVisitado']],
+    ] satisfies [('marcarVisitado' | 'marcarAusente')[]][])('marcado hoje (%j), continua no mesmo lugar da seção do dia', (marcas) => {
+      const c = cinza('C', 6, 15)
+      const marcado = marcas.reduce((atual, marca) => aplicar(atual, rotas[marca](atual, HOJE)), c)
+      const { itens, inicioDosAtrasados } = rota([...base, marcado])
+      expect(itens.map((item) => item.cliente.id)).toEqual(['A', 'C', 'B', 'Q', 'P'])
+      expect(itens[1].estado).toMatchObject({ situacao: marcas.at(-1) === 'marcarVisitado' ? 'visitado' : 'pendente', ausenteEm: ONTEM })
+      expect(inicioDosAtrasados).toBe(3)
+    })
+
+    it('pendente sem ausência, marcado Ausente hoje, fica nos pendentes hoje e na seção do dia amanhã', () => {
+      const p = pendente('P', 4, 15)
+      // Amanhã, dia 6: A e B visitam no dia 6.
+      const clientes = [
+        deHoje('A', 1, 10, { diasDeVisita: [5, 6] }), deHoje('B', 2, 20, { diasDeVisita: [5, 6] }), pendente('Q', 5),
+        aplicar(p, rotas.marcarAusente(p, HOJE)),
+      ]
+      const deHojeFixa = rota(clientes)
+      expect(deHojeFixa.itens.map((item) => item.cliente.id)).toEqual(['A', 'B', 'Q', 'P'])
+      expect(deHojeFixa.inicioDosAtrasados).toBe(2)
+      const deAmanha = rotas.rotaDeHojeFixa(clientes, '2026-10-06')
+      expect(deAmanha.itens.map((item) => item.cliente.id)).toEqual(['A', 'P', 'B', 'Q'])
+      expect(deAmanha.inicioDosAtrasados).toBe(3)
+    })
+
+    it('encaixado de hoje, marcado Ausente hoje, continua no encaixe', () => {
+      const p = pendente('E', 4, 1, encaixe('B'))
+      const { itens, inicioDosAtrasados } = rota([...base, aplicar(p, rotas.marcarAusente(p, HOJE))])
+      expect(itens.map((item) => [item.cliente.id, item.encaixado])).toEqual([
+        ['A', false], ['B', false], ['E', true], ['Q', false], ['P', false],
+      ])
+      expect(itens[2].estado).toMatchObject({ ausenteHoje: true, ausenteEm: null })
+      expect(inicioDosAtrasados).toBe(3)
     })
   })
 
@@ -1432,6 +1642,31 @@ describe('encaixe no dia', () => {
       it('o número livre é conferido em todos os clientes', () => {
         const clientes = [...comEncaixado, deHoje('FORA', 9, 11, { diasDeVisita: [20] })]
         expect(arrastar(clientes, 3, 2)).toStrictEqual({ numeros: [n('C', 12)], encaixes: [] })
+      })
+    })
+
+    describe('ausente de dia anterior, na seção do dia', () => {
+      // A C B | P Q, com C ausente ontem.
+      const comCinza = (campos: CamposDeTeste = {}) => [
+        deHoje('A', 1, 10), cinza('C', 6, 15, campos), deHoje('B', 2, 20), pendente('P', 4, 40), pendente('Q', 5, 50),
+      ]
+
+      it('pendente solto logo abaixo dele ganha o depoisDe dele', () => {
+        expect(ficaOndeSoltou(comCinza(), 3, 2)).toStrictEqual({ numeros: [], encaixes: [{ clienteId: 'P', encaixeNoDia: em('C') }] })
+      })
+
+      describe.each([
+        ['sem encaixe', {}], ['com encaixe de hoje, que é ignorado', encaixe('A')],
+      ])('%s', (_caso, campos) => {
+        it('arrastado na seção do dia ganha número', () => {
+          expect(ficaOndeSoltou(comCinza(campos), 1, 2)).toStrictEqual({ numeros: [n('C', 21)], encaixes: [] })
+          expect(ficaOndeSoltou(comCinza(campos), 1, 0)).toStrictEqual({ numeros: [n('C', 1)], encaixes: [] })
+        })
+
+        it.each([3, 4])('solto nos pendentes não grava nada (para %i)', (para) => {
+          expect(ids(comCinza(campos))[1]).toBe('C')
+          expect(arrastar(comCinza(campos), 1, para)).toStrictEqual(nada)
+        })
       })
     })
 

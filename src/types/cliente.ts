@@ -27,6 +27,7 @@ export type Cliente = {
   ultimaMarcaEm?: string
   ultimoVisitado?: string
   visitadoAnterior?: string
+  ausenteAnterior?: string
   proximaCobranca?: string
   observacao?: string
   arquivado?: boolean

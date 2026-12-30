@@ -14,7 +14,7 @@ const cliente: Cliente = {
   cadastradoEm: '2026-09-03', criadoEm: null, atualizadoEm: null, atualizadoPor: 'x', pendente: false,
 }
 const pendente: EstadoNaRota = {
-  situacao: 'pendente', atrasado: false, agendadoPara: '2026-10-14', diaAgendado: 14, ausenteHoje: false,
+  situacao: 'pendente', atrasado: false, agendadoPara: '2026-10-14', diaAgendado: 14, ausenteHoje: false, ausenteEm: null,
 }
 
 function html(c: Cliente, estado?: EstadoNaRota, cobrancaMarcada?: boolean): string {

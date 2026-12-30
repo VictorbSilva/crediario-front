@@ -12,6 +12,8 @@ export type ClienteNaRota = {
   ultimaMarcaEm?: string
   ultimoVisitado?: string
   visitadoAnterior?: string
+  // A ausência de dia anterior que a marca de hoje sobrescreveu. Só vale com marca de hoje.
+  ausenteAnterior?: string
   proximaCobranca?: string
   ordemNaRota?: number
   // "1.1" é `{ ordemNaRota: 1, subOrdemNaRota: 1 }`. O desempate é interno: ordena os clientes com
@@ -64,6 +66,9 @@ export type EstadoNaRota = {
   agendadoPara: string | null
   diaAgendado: number | null
   ausenteHoje: boolean
+  // A ausência de dia anterior desta visita, só em quem está atrasado: põe o cliente na seção do
+  // dia. Marcar hoje não a muda.
+  ausenteEm: string | null
 }
 
 function visitadoAte(cliente: ClienteNaRota, hoje: string): string | undefined {
@@ -71,15 +76,23 @@ function visitadoAte(cliente: ClienteNaRota, hoje: string): string | undefined {
   return visitado && visitado <= hoje ? visitado : undefined
 }
 
+function ausenciaDeAntes(cliente: ClienteNaRota, hoje: string): string | undefined {
+  const marcada = cliente.ultimaMarca === 'ausente' ? cliente.ultimaMarcaEm : undefined
+  const ausencia = cliente.ultimaMarcaEm === hoje ? cliente.ausenteAnterior : marcada
+  return ausencia && ausencia < hoje ? ausencia : undefined
+}
+
 export function estadoNaRota(cliente: ClienteNaRota, hoje: string): EstadoNaRota {
   const agenda = agendaRecente(cliente, hoje)
   const ultimoVisitado = visitadoAte(cliente, hoje)
+  const ausencia = ausenciaDeAntes(cliente, hoje)
   const estado: EstadoNaRota = {
     situacao: 'fora',
     atrasado: agenda !== null && agenda.data < hoje,
     agendadoPara: agenda?.data ?? null,
     diaAgendado: agenda?.dia ?? null,
     ausenteHoje: cliente.ultimaMarca === 'ausente' && cliente.ultimaMarcaEm === hoje,
+    ausenteEm: agenda && ausencia && ausencia >= agenda.data ? ausencia : null,
   }
   if (cliente.arquivado || !agenda) return estado
   if (ultimoVisitado === hoje) return { ...estado, situacao: 'visitado' }
@@ -169,6 +182,8 @@ export function formatarOrdemNaRota(cliente: ClienteNaRota): string {
 
 export type ItemDaRotaFixa<C extends ClienteNaRota> = { cliente: C; estado: EstadoNaRota; encaixado: boolean }
 
+// O ausente de dia anterior (`estado.ausenteEm`) também é do dia, com ou sem marca hoje, e o encaixe
+// dele é ignorado como o de qualquer cliente do dia.
 // O encaixado continua atrasado em `estado` (o card mostra "Visita pendente desde…"), mas fica no
 // bloco do dia, e `inicioDosAtrasados` o conta ali.
 export function rotaDeHojeFixa<C extends ClienteNaRota>(
@@ -180,7 +195,7 @@ export function rotaDeHojeFixa<C extends ClienteNaRota>(
   for (const cliente of clientes) {
     const estado = estadoNaRota(cliente, hoje)
     if (estado.situacao === 'fora') continue
-    if (!estado.atrasado) doDia.push({ cliente, estado, encaixado: false })
+    if (!estado.atrasado || estado.ausenteEm !== null) doDia.push({ cliente, estado, encaixado: false })
     else if (cliente.encaixeNoDia?.data === hoje) encaixados.push({ cliente, estado, encaixado: true })
     else atrasados.push({ cliente, estado, encaixado: false })
   }
@@ -479,32 +494,40 @@ export function arrasteNaRotaDeHoje(
 
 export type AlteracaoDeVisita = { definir: Record<string, string>; remover: string[] }
 
+// A primeira marca do dia guarda a ausência que sobrescreve, para o cliente não trocar de seção e
+// `desmarcar` devolvê-la. Com marca de hoje, a ausência já está guardada. O valor velho sai: o app
+// anterior, ao desmarcar, deixa `ausenteAnterior` para trás.
+function guardarAusencia(cliente: ClienteNaRota, hoje: string, { definir, remover }: AlteracaoDeVisita): AlteracaoDeVisita {
+  if (cliente.ultimaMarcaEm === hoje) return { definir, remover }
+  const ausenteAnterior = ausenciaDeAntes(cliente, hoje)
+  if (ausenteAnterior) return { definir: { ...definir, ausenteAnterior }, remover }
+  return { definir, remover: cliente.ausenteAnterior ? [...remover, 'ausenteAnterior'] : remover }
+}
+
 export function marcarVisitado(cliente: ClienteNaRota, hoje: string): AlteracaoDeVisita {
   const definir: Record<string, string> = { ultimaMarca: 'visitado', ultimaMarcaEm: hoje, ultimoVisitado: hoje }
   const ultimoVisitado = visitadoAte(cliente, hoje)
-  if (ultimoVisitado === hoje) return { definir, remover: [] }
-  if (ultimoVisitado) {
-    definir.visitadoAnterior = ultimoVisitado
-    return { definir, remover: [] }
-  }
-  return { definir, remover: ['visitadoAnterior'] }
+  if (ultimoVisitado && ultimoVisitado !== hoje) definir.visitadoAnterior = ultimoVisitado
+  return guardarAusencia(cliente, hoje, { definir, remover: ultimoVisitado ? [] : ['visitadoAnterior'] })
 }
 
 export function marcarAusente(cliente: ClienteNaRota, hoje: string): AlteracaoDeVisita {
   if (cliente.ultimoVisitado === hoje) return { definir: {}, remover: [] }
-  return { definir: { ultimaMarca: 'ausente', ultimaMarcaEm: hoje }, remover: [] }
+  return guardarAusencia(cliente, hoje, { definir: { ultimaMarca: 'ausente', ultimaMarcaEm: hoje }, remover: [] })
 }
 
 export function desmarcar(cliente: ClienteNaRota, hoje: string): AlteracaoDeVisita {
+  const ausencia = ausenciaDeAntes(cliente, hoje)
+  const definir: Record<string, string> = ausencia ? { ultimaMarca: 'ausente', ultimaMarcaEm: ausencia } : {}
+  const marcas = ausencia ? ['ausenteAnterior'] : ['ultimaMarca', 'ultimaMarcaEm']
   if (visitadoAte(cliente, hoje) === hoje) {
-    const definir: Record<string, string> = {}
-    const remover = ['visitadoAnterior', 'ultimaMarca', 'ultimaMarcaEm']
+    const remover = ['visitadoAnterior', ...marcas]
     if (cliente.visitadoAnterior) definir.ultimoVisitado = cliente.visitadoAnterior
     else remover.push('ultimoVisitado')
     return { definir, remover }
   }
   if (cliente.ultimaMarca === 'ausente' && cliente.ultimaMarcaEm === hoje) {
-    return { definir: {}, remover: ['ultimaMarca', 'ultimaMarcaEm'] }
+    return { definir, remover: marcas }
   }
   return { definir: {}, remover: [] }
 }
