@@ -210,6 +210,13 @@ describe('paraJSON', () => {
     }
   })
 
+  it('leva ausenteAnterior de quem tem e o omite em quem não tem', () => {
+    const conteudo = JSON.parse(paraJSON([cliente({ ausenteAnterior: '2026-09-20' }), cliente()], SEM_CARNE, AGORA))
+
+    expect(conteudo.clientes[0].ausenteAnterior).toBe('2026-09-20')
+    expect(conteudo.clientes[1]).not.toHaveProperty('ausenteAnterior')
+  })
+
   it('leva o encaixe sem depoisDe como está, sem inventar a chave', () => {
     const conteudo = JSON.parse(paraJSON([cliente({ encaixeNoDia: { data: '2026-09-21' } })], SEM_CARNE, AGORA))
 

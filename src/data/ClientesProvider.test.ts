@@ -214,6 +214,20 @@ describe('mapeamento do documento para Cliente', () => {
       { data: '2026-10-05', depoisDe: 'caio' }, { data: '2026-10-05' }, undefined,
     ])
   })
+
+  it('lê ausenteAnterior de quem tem, e quem não tem fica sem o campo', () => {
+    contexto()
+    simulado.efeitos[0]()
+    simulado.onSnapshot.mock.calls[0][2]({
+      docs: [
+        { id: 'ana', data: () => ({ ...cliente, ausenteAnterior: '2026-10-13' }), metadata: { hasPendingWrites: false } },
+        { id: 'bia', data: () => cliente, metadata: { hasPendingWrites: false } },
+      ],
+      metadata: { fromCache: true },
+    })
+    const [clientes] = simulado.setters[0].mock.calls[0] as [Cliente[]]
+    expect(clientes.map((c) => c.ausenteAnterior)).toStrictEqual(['2026-10-13', undefined])
+  })
 })
 
 describe('próxima cobrança', () => {
@@ -292,6 +306,26 @@ describe('marcarNaRota', () => {
     expect(simulado.updateDoc).toHaveBeenCalledWith('referencia', {
       ultimoVisitado: '2026-09-14',
       visitadoAnterior: 'remover-campo', ultimaMarca: 'remover-campo', ultimaMarcaEm: 'remover-campo',
+      atualizadoPor: 'aparelho', atualizadoEm: 'carimbo-do-servidor',
+    })
+  })
+
+  it.each([
+    ['visitado', { ultimoVisitado: '2026-10-14', visitadoAnterior: 'remover-campo' }], ['ausente', {}],
+  ] as const)('marcar %s quem foi ausente ontem guarda ausenteAnterior no mesmo update', (marca, visita) => {
+    contexto().marcarNaRota({ ...cliente, ultimaMarca: 'ausente', ultimaMarcaEm: '2026-10-13' }, marca)
+    expect(simulado.updateDoc).toHaveBeenCalledExactlyOnceWith('referencia', {
+      ultimaMarca: marca, ultimaMarcaEm: '2026-10-14', ausenteAnterior: '2026-10-13', ...visita,
+      atualizadoPor: 'aparelho', atualizadoEm: 'carimbo-do-servidor',
+    })
+  })
+
+  it('Desmarcar devolve a ausência anterior e apaga ausenteAnterior no mesmo update', () => {
+    contexto().marcarNaRota({
+      ...cliente, ultimaMarca: 'ausente', ultimaMarcaEm: '2026-10-14', ausenteAnterior: '2026-10-13',
+    }, 'desmarcar')
+    expect(simulado.updateDoc).toHaveBeenCalledExactlyOnceWith('referencia', {
+      ultimaMarca: 'ausente', ultimaMarcaEm: '2026-10-13', ausenteAnterior: 'remover-campo',
       atualizadoPor: 'aparelho', atualizadoEm: 'carimbo-do-servidor',
     })
   })
