@@ -171,7 +171,7 @@ service cloud.firestore {
             'rua', 'bairro', 'cidade', 'referencia', 'proximaCobranca',
             'cadastradoEm',
             'diasDeVisita', 'rotaDesde', 'ordemPorDia', 'ordemDoDia',
-            'ultimaMarca', 'ultimaMarcaEm', 'ultimoVisitado', 'visitadoAnterior',
+            'ultimaMarca', 'ultimaMarcaEm', 'ultimoVisitado', 'visitadoAnterior', 'ausenteAnterior',
             'ordemNaRota', 'subOrdemNaRota', 'desempateNaRota', 'encaixeNoDia',
             'criadoEm', 'atualizadoEm', 'atualizadoPor'
           ]);
@@ -263,6 +263,8 @@ service cloud.firestore {
                 || ehDataCivil(dados().ultimoVisitado))
             && (!mudaram.hasAny(['visitadoAnterior', 'ultimoVisitado']) || !('visitadoAnterior' in dados())
                 || (ehDataCivil(dados().visitadoAnterior) && 'ultimoVisitado' in dados()))
+            && (!('ausenteAnterior' in mudaram) || !('ausenteAnterior' in dados())
+                || ehDataCivil(dados().ausenteAnterior))
             && (!('ordemNaRota' in mudaram) || !('ordemNaRota' in dados())
                 || (dados().ordemNaRota is int && dados().ordemNaRota >= 1 && dados().ordemNaRota <= 9999))
             && (!mudaram.hasAny(['subOrdemNaRota', 'ordemNaRota']) || !('subOrdemNaRota' in dados())

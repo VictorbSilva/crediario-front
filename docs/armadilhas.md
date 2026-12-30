@@ -228,6 +228,28 @@ pendência é derivada, não gravada. Oito campos entram em `camposConhecidos()`
   existem juntos ou nenhum**. Removê-los exige apagar os dois no mesmo update.
 - `ultimoVisitado` e `visitadoAnterior` — datas civis; `visitadoAnterior` só existe se
   `ultimoVisitado` existir.
+- `ausenteAnterior` (22/12/2026) — data civil da ausência que a marca de hoje sobrescreveu. O
+  cliente marcado ausente aparece em cinza, no dia seguinte, na mesma seção dos clientes do dia.
+  Marcar de novo troca `ultimaMarca`/`ultimaMarcaEm`; sem guardar a data de antes, marcar
+  Visitado ou Ausente num cliente cinza o faria mudar de seção, e Desmarcar não o devolveria. É
+  o papel que `visitadoAnterior` tem para a visita. Opcional; sai com `deleteField()`.
+
+  **Não é ligado a `ultimaMarca`, e não deve ser.** `visitadoAnterior` exige `ultimoVisitado`,
+  mas aqui a mesma exigência quebraria o aparelho que ainda roda o app anterior: ao desmarcar,
+  ele apaga `ultimaMarca` e `ultimaMarcaEm` e deixa `ausenteAnterior`, que não conhece. A regra
+  recusaria essa escrita, e offline a recusa é silenciosa. `ausenteAnterior` sozinho no documento
+  é um estado válido, e quem lê o campo precisa contar com isso.
+
+  Verificado por mutação à mão em 22/12/2026: ligar o campo a `ultimaMarca` derruba `aceita
+  apagar ultimaMarca e ultimaMarcaEm mantendo ausenteAnterior`; sem `ehDataCivil`, caem os seis
+  `recusa criar/atualizar com ausenteAnterior ...`; pôr o campo em `obrigatoriosPresentes()`
+  derruba `aceita remover ausenteAnterior com deleteField` e `aceita editar o nome de cliente
+  gravado sem ausenteAnterior`, que passam mesmo com a regra antiga e existem para isso. Testes
+  em `describe('clients — ausência anterior')`, mais os dois do cliente pesado.
+
+  > **AVISO**
+  > A regra é publicada à mão, e **antes** de qualquer código gravar o campo, pelo mesmo motivo
+  > dos outros campos de rota (aviso abaixo).
 
 As duas listas literais (os 31 inteiros e as 31 strings) estão escritas por extenso.
 
