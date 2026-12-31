@@ -228,8 +228,10 @@ export function RotasPage() {
   }
 
   const visitados = itensHoje.filter((item) => item.estado.situacao === 'visitado').length
-  const ausentes = itensHoje.filter((item) => item.estado.ausenteHoje).length
-  const atrasados = itensHoje.filter((item) => item.estado.atrasado).length
+  // O ausente de dia anterior conta em "Ausentes", não em "Visitas atrasadas".
+  const ausentes = itensHoje.filter(({ estado }) =>
+    estado.ausenteHoje || (estado.ausenteEm !== null && estado.situacao === 'pendente')).length
+  const atrasados = itensHoje.filter(({ estado }) => estado.atrasado && estado.ausenteEm === null).length
 
   return (
     <div>

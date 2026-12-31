@@ -1720,8 +1720,9 @@ clientes do dia, pela ordem na rota. `estado.ausenteEm` é a data dessa ausênci
 - **`ausenteEm` exige que a ausência seja da visita atual**, a partir de `agendadoPara`. Uma ausência
   de antes da data agendada é de outra visita, e o cliente fica nos pendentes. Quem é do dia tem
   `ausenteEm: null`.
-- **`estado.atrasado` não mudou de significado:** continua `true` para esses clientes, e o KPI
-  "Visitas atrasadas" os conta. Quem precisa saber a seção olha os índices de `rotaDeHojeFixa`, não
+- **`estado.atrasado` não mudou de significado:** continua `true` para esses clientes. O KPI "Visitas
+  atrasadas" os exclui por `ausenteEm`, e "Ausentes" os conta (ver `docs/padrao-ui.md`, "Card cinza").
+  Quem precisa saber a seção olha os índices de `rotaDeHojeFixa`, não
   `atrasado`.
 - **Marcar hoje não troca o cliente de seção.** A primeira marca do dia guarda a ausência em
   `ausenteAnterior`, e as seguintes não mexem nele. `desmarcar` devolve `ultimaMarca: 'ausente'` e a

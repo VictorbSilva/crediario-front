@@ -229,6 +229,28 @@ ancorado no botão "+" (ou no número), e não no `ModalDeFormulario`.
   ligado ao campo por `aria-describedby`, e o aviso da lista não sincronizada em
   `text-xs text-warning`. Os dois têm `max-w-[15rem]`, para o balão crescer o mínimo.
 
+### Card cinza: ausente de dia anterior
+
+Pedido do dono em 22/12/2026 (tarefa AU3): diferenciar, na rota de hoje, quem já foi procurado e
+não estava de quem ninguém visitou.
+
+- **Quando aparece:** `estado.ausenteEm` não nulo e situação `'pendente'`. O card fica na seção do
+  dia, na ordem do número dele, sem seção própria. Marcado Ausente de novo hoje, continua cinza.
+  Visitado hoje, volta ao branco esmaecido (`opacity-60`) de qualquer visitado, no mesmo lugar.
+- **Classes:** `bg-slate-200` no lugar de `bg-white`, `border-slate-300` na borda (a de "arrastando"
+  continua `border-brand-600`) e na divisória dos botões, e `text-slate-600` no endereço e na
+  referência. O fundo da página é `bg-slate-50` e a `StatusPill` neutra é `bg-slate-100`: com esses
+  tons o card não se destacaria. Em `bg-slate-200`, `text-slate-500` tem contraste 3,86, abaixo dos
+  4,5 exigidos para texto pequeno; `text-slate-600` tem 6,15. Não use `opacity`: é o visual do
+  visitado.
+- **Etiquetas:** "Visita pendente desde…" e "Cobrança pendente desde…" saem neutras, e não em
+  perigo, também depois de marcado hoje. Sem marca de hoje, mostra "Ausente em {data}", neutra.
+  Marcado Ausente hoje, a amarela "Ausente" fica no lugar dela; visitado hoje, a verde "Visitado".
+- **Botões:** os mesmos de qualquer pendente.
+- **KPIs:** "Ausentes" conta os ausentes de hoje e os cinzas, cada cliente uma vez. "Visitas
+  atrasadas" conta só os atrasados sem ausência de dia anterior. O cinza visitado hoje conta só em
+  "Visitados". O atrasado sem ausência anterior, marcado Ausente hoje, conta nos dois até amanhã.
+
 ### Arraste entre blocos
 
 Pedido do dono em 01/12/2026 (tarefas S4b e S4c): na rota de hoje, o separador "Visitas de dias
