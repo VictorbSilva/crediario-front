@@ -30,6 +30,7 @@ export type ClienteExportavel = {
   ultimaMarcaEm?: string
   ultimoVisitado?: string
   visitadoAnterior?: string
+  ausenteAnterior?: string
   observacao?: string
   arquivado?: boolean
   cadastradoEm: string
@@ -174,6 +175,7 @@ export function paraJSON(
       ultimaMarcaEm: cliente.ultimaMarcaEm,
       ultimoVisitado: cliente.ultimoVisitado,
       visitadoAnterior: cliente.visitadoAnterior,
+      ausenteAnterior: cliente.ausenteAnterior,
       observacao: cliente.observacao,
       arquivado: cliente.arquivado,
       cadastradoEm: cliente.cadastradoEm,

@@ -85,6 +85,7 @@ function paraCliente(documento: QueryDocumentSnapshot<DocumentData>): Cliente {
     ultimaMarcaEm: dados.ultimaMarcaEm,
     ultimoVisitado: dados.ultimoVisitado,
     visitadoAnterior: dados.visitadoAnterior,
+    ausenteAnterior: dados.ausenteAnterior,
     proximaCobranca: dados.proximaCobranca,
     observacao: dados.observacao,
     arquivado: dados.arquivado,

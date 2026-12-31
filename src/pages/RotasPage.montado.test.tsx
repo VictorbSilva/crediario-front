@@ -187,6 +187,54 @@ describe('RotasPage — rota de hoje', () => {
     expect(within(item('Davi')).getByText('Visita pendente desde 10/10/2026')).toBeTruthy()
   })
 
+  describe('com um ausente de dia anterior', () => {
+    // Agendado para 10/10, ausente ontem. Davi, também de 10/10, não teve marca nenhuma.
+    const LIA = cliente('lia', 20, 'Lia Costa', { diasDeVisita: [10], ultimaMarca: 'ausente', ultimaMarcaEm: '2026-10-14' })
+    const marcadaHoje = { ultimaMarcaEm: HOJE, ausenteAnterior: '2026-10-14' }
+
+    it('ele fica na seção do dia, e o atrasado sem marca abaixo do separador', () => {
+      simulado.clientes = estado([ANA, DAVI, LIA])
+      montar()
+
+      expect(ordem()).toEqual(['Ana', 'Lia', '— atrasados —', 'Davi'])
+      expect(within(item('Lia')).getByText('Ausente em 14/10/2026')).toBeTruthy()
+    })
+
+    it('conta em Ausentes, e não em Visitas atrasadas', () => {
+      simulado.clientes = estado([ANA, DAVI, LIA])
+      montar()
+
+      expect(kpi('Na rota')).toBe('3')
+      expect(kpi('Ausentes')).toBe('1')
+      expect(kpi('Visitas atrasadas')).toBe('1')
+    })
+
+    it('ausente de novo hoje conta uma vez só', () => {
+      simulado.clientes = estado([DAVI, { ...LIA, ...marcadaHoje }])
+      montar()
+
+      expect(kpi('Ausentes')).toBe('1')
+      expect(kpi('Visitas atrasadas')).toBe('1')
+    })
+
+    it('visitado hoje conta só em Visitados', () => {
+      simulado.clientes = estado([DAVI, { ...LIA, ...marcadaHoje, ultimaMarca: 'visitado', ultimoVisitado: HOJE }])
+      montar()
+
+      expect(kpi('Visitados')).toBe('1')
+      expect(kpi('Ausentes')).toBe('0')
+      expect(kpi('Visitas atrasadas')).toBe('1')
+    })
+
+    it('o atrasado marcado Ausente só hoje conta nos dois', () => {
+      simulado.clientes = estado([{ ...DAVI, ultimaMarca: 'ausente', ultimaMarcaEm: HOJE }, LIA])
+      montar()
+
+      expect(kpi('Ausentes')).toBe('2')
+      expect(kpi('Visitas atrasadas')).toBe('1')
+    })
+  })
+
   it('cada situação oferece só as marcas que fazem sentido, e cada marca grava a ação certa', () => {
     montar()
     const botoes = (nome: string) => within(item(nome)).getAllByRole('button').map((b) => b.textContent).filter(Boolean)

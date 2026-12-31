@@ -1065,8 +1065,10 @@ continuam `atrasado` e `inicioDosAtrasados`.
 
 **O separador "Visitas de dias anteriores" marca o início do bloco de atrasados, e a posição
 vem da lib.** `rotaDeHojeFixa` devolve os itens e `inicioDosAtrasados`, e a tela desenha o
-separador antes desse índice. Os blocos são decididos por `estado.atrasado`, não pelo número:
-um atrasado com número 1 continua abaixo do separador. **O arraste só vale dentro do próprio
+separador antes desse índice. Os blocos são decididos por `estado.atrasado` e `estado.ausenteEm`,
+não pelo número: um atrasado com número 1 continua abaixo do separador, a menos que tenha sido
+marcado ausente em dia anterior; esse fica na seção do dia, sem seção própria (ver "Ausente de dia
+anterior", na seção de `src/lib/rotas.ts`). **O arraste só vale dentro do próprio
 bloco:** soltar um cliente do dia no bloco de atrasados, ou o contrário, não grava nada, e o
 item volta ao lugar. Dentro do bloco, a tela passa a `numerosDoArraste` só os clientes daquele
 bloco, com os índices contados a partir do início dele. Até 30/11/2026 o separador vinha de
@@ -1572,7 +1574,8 @@ ramo na leitura, não uma adivinhação.
 
 Os oito campos de rota do cliente entram explicitamente no JSON: `diasDeVisita`,
 `rotaDesde`, `ordemPorDia`, `ordemDoDia`, `ultimaMarca`, `ultimaMarcaEm`, `ultimoVisitado`
-e `visitadoAnterior`. Como o objeto é montado campo a campo, campo novo de cliente precisa
+e `visitadoAnterior`. `ausenteAnterior` também entra, ao lado de `visitadoAnterior`, e fica fora do
+CSV. Como o objeto é montado campo a campo, campo novo de cliente precisa
 ser acrescentado aqui também; caso contrário, fica fora do único backup.
 
 `criadoEm` e `atualizadoEm` viram `null` quando a escrita ainda não subiu — é o mesmo
@@ -1697,14 +1700,38 @@ continua com dia 31. `contagemPorData` também conta cada cliente uma única vez
 - **Ordem inválida:** a defesa contra `ordemPorDia` e `ordemDoDia` inválidos saiu com eles, em 30/11/2026. `ordemNaRota`, `subOrdemNaRota` e `desempateNaRota` não têm defesa equivalente: a regra só aceita inteiro de 1 a 9999 no primeiro e de 1 a 999 nos outros dois, só junto com `ordemNaRota`, e o app só grava o que `numerosDoArraste` e `lerOrdemNaRota` devolvem.
 - **Índice inválido:** `de` e `para` precisam ser inteiros de 0 a `bloco.length - 1`; fora disso, `numerosDoArraste` devolve `[]`, evitando escrita indevida por erro do handler.
 - **Visita futura:** `visitadoAte` ignora `ultimoVisitado > hoje` em `estadoNaRota`, `marcarVisitado` e `desmarcar`, para o relógio adiantado não esconder o cliente nem levar a data futura para `visitadoAnterior`.
-- **Limitação aceita:** Ausente → Visitado → Desmarcar perde a marca de Ausente; ela é informativa e sua perda não altera pendência nem rota, então o modelo de desfazer de um nível permanece.
+- **Limitação aceita:** Ausente → Visitado → Desmarcar, tudo no mesmo dia, perde só a marca de Ausente daquele dia; a ausência de dia anterior volta, por `ausenteAnterior`. Quem não tinha ausência anterior fica sem marca e, se não for marcado de novo, amanhã continua em "Visitas de dias anteriores" em vez de ir para a seção do dia. O modelo de desfazer de um nível permanece.
 
 **Pendente é derivado, nunca gravado.** `agendaRecente` escolhe a maior data até hoje
 entre os dias de visita no mês atual e no anterior e a `proximaCobranca` (seção abaixo). Sem Visitado cobrindo essa agenda,
 o cliente segue pendente no dia seguinte, inclusive na virada do mês. Ausente registra
-só a tentativa e não encerra a pendência; `ausenteHoje` vale apenas na data da marca.
+só a tentativa e não encerra a pendência; `ausenteHoje` vale apenas na data da marca, e nos dias
+seguintes ela vira `ausenteEm` (abaixo).
 Visitado hoje continua na lista, na mesma posição. Desfazer volta `ultimoVisitado` para
 `visitadoAnterior` (um nível); marcar duas vezes no mesmo dia preserva esse retorno.
+
+**Ausente de dia anterior fica na seção do dia (pedido do dono em 22/12/2026, tarefa AU2).** O
+atrasado marcado ausente em dia anterior sai de "Visitas de dias anteriores" e fica entre os
+clientes do dia, pela ordem na rota. `estado.ausenteEm` é a data dessa ausência, ou `null`.
+
+- **De onde vem a data** (`ausenciaDeAntes`): com marca de hoje, de `ausenteAnterior`; sem marca de
+  hoje, de `ultimaMarcaEm`, se `ultimaMarca` for `'ausente'`. Só vale antes de hoje. Por isso
+  `ausenteAnterior` sem marca de hoje é ignorado: é o que sobra quando o app anterior desmarca.
+- **`ausenteEm` exige que a ausência seja da visita atual**, a partir de `agendadoPara`. Uma ausência
+  de antes da data agendada é de outra visita, e o cliente fica nos pendentes. Quem é do dia tem
+  `ausenteEm: null`.
+- **`estado.atrasado` não mudou de significado:** continua `true` para esses clientes. O KPI "Visitas
+  atrasadas" os exclui por `ausenteEm`, e "Ausentes" os conta (ver `docs/padrao-ui.md`, "Card cinza").
+  Quem precisa saber a seção olha os índices de `rotaDeHojeFixa`, não
+  `atrasado`.
+- **Marcar hoje não troca o cliente de seção.** A primeira marca do dia guarda a ausência em
+  `ausenteAnterior`, e as seguintes não mexem nele. `desmarcar` devolve `ultimaMarca: 'ausente'` e a
+  data, e apaga `ausenteAnterior`. A primeira marca do dia também apaga um `ausenteAnterior` velho,
+  quando não há ausência a guardar.
+- **Pendente marcado Ausente hoje continua nos pendentes hoje** (ou no encaixe, se estiver
+  encaixado) e passa para a seção do dia amanhã.
+- **No arraste ele é cliente do dia:** ganha número, e solto nos pendentes não grava nada.
+  `encaixeNoDia` de hoje nele é ignorado; só um aparelho com o app anterior o gravaria.
 
 **Ausente depois de Visitado no mesmo dia não faz nada (C1).** `marcarAusente` devolve
 uma alteração vazia quando `ultimoVisitado === hoje`. Isso impede a combinação
@@ -1753,9 +1780,9 @@ primeiro os clientes sem `ordemNaRota`, pelo `numero`, e depois os numerados, pe
 rota. No mesmo `ordemNaRota`, o sem subnúmero vem antes dos com subnúmero, e estes vão pelo
 subnúmero como inteiro: 1, 1.1, 1.2, …, 1.9, 1.10, 2. No mesmo número completo (inteiro e
 subnúmero), vale o `desempateNaRota` crescente, quem não tem por último, e depois o `numero`. A
-ordem não é recalculada por endereço ou nome. `rotaDeHojeFixa` separa dois blocos por
-`estado.atrasado`, os do dia e depois os atrasados, ordena cada um assim e põe no bloco do dia os
-atrasados encaixados hoje (abaixo). `inicioDosAtrasados` conta o bloco do dia com os encaixados, e
+ordem não é recalculada por endereço ou nome. `rotaDeHojeFixa` separa dois blocos: os
+do dia, que são os não atrasados e os ausentes de dia anterior (`estado.ausenteEm`), e depois os
+outros atrasados. Ordena cada um assim e põe no bloco do dia os atrasados encaixados hoje (abaixo). `inicioDosAtrasados` conta o bloco do dia com os encaixados, e
 é -1 quando não sobra atrasado fora do bloco do dia. `rotaDaDataFixa` e `cobrancasDaDataFixa` usam
 a mesma ordem e ignoram o encaixe. As funções não modificam as listas nem os clientes recebidos.
 
@@ -1763,8 +1790,8 @@ a mesma ordem e ignoram o encaixe. As funções não modificam as listas nem os 
 bloco do dia fica ali só hoje, com o número fixo, e volta aos pendentes amanhã sem visita marcada.
 O campo `encaixeNoDia` está descrito na regra de `clients`, acima.
 
-- O encaixe vale quando `encaixeNoDia.data === hoje` e o cliente está entre os atrasados. Em
-  outro dia, ou num cliente do dia, o campo é ignorado. `estadoNaRota` não muda: o encaixado
+- O encaixe vale quando `encaixeNoDia.data === hoje` e o cliente está entre os atrasados sem
+  ausência de dia anterior. Em outro dia, ou num cliente do dia, o campo é ignorado. `estadoNaRota` não muda: o encaixado
   continua `atrasado: true`, o card mostra "Visita pendente desde…", e o KPI "Visitas atrasadas" o
   conta. `ItemDaRotaFixa.encaixado` diz quem está encaixado.
 - Cada encaixado vai logo depois do cliente `depoisDe`, que pode ser outro encaixado, ou para o

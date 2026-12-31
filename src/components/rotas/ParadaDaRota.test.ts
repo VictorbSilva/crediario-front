@@ -14,7 +14,7 @@ const cliente: Cliente = {
   cadastradoEm: '2026-09-03', criadoEm: null, atualizadoEm: null, atualizadoPor: 'x', pendente: false,
 }
 const pendente: EstadoNaRota = {
-  situacao: 'pendente', atrasado: false, agendadoPara: '2026-10-14', diaAgendado: 14, ausenteHoje: false,
+  situacao: 'pendente', atrasado: false, agendadoPara: '2026-10-14', diaAgendado: 14, ausenteHoje: false, ausenteEm: null,
 }
 
 function html(c: Cliente, estado?: EstadoNaRota, cobrancaMarcada?: boolean): string {
@@ -99,6 +99,75 @@ describe('ParadaDaRota', () => {
     )
     expect(marcacao).toContain('Visita pendente desde 05/10/2026')
     expect(marcacao).toMatch(/text-brand-700[^>]*>Pendente</)
+  })
+
+  describe('ausente de dia anterior', () => {
+    const atrasado: EstadoNaRota = { ...pendente, atrasado: true, agendadoPara: '2026-10-05', diaAgendado: 5 }
+    const cinza: EstadoNaRota = { ...atrasado, ausenteEm: '2026-10-13' }
+    const visitadoHoje: EstadoNaRota = { ...cinza, situacao: 'visitado' }
+    const desde = (tom: string, tipo = 'Visita') => new RegExp(`${tom}[^>]*>${tipo} pendente desde 05/10/2026<`)
+
+    it('"pendente desde" sai neutra, e não em perigo, na visita e na cobrança', () => {
+      expect(html(cliente, cinza)).toMatch(desde('text-slate-600'))
+      expect(html(cliente, cinza)).not.toContain('text-danger')
+      const cobranca = html(cliente, { ...cinza, diaAgendado: null })
+      expect(cobranca).toMatch(desde('text-slate-600', 'Cobrança'))
+      expect(cobranca).not.toContain('text-danger')
+    })
+
+    it('sem marca de hoje, diz em que dia esteve ausente, em neutro', () => {
+      const marcacao = html(cliente, cinza)
+      expect(marcacao).toMatch(/text-slate-600[^>]*>Ausente em 13\/10\/2026</)
+      expect(marcacao).not.toContain('text-warning')
+    })
+
+    it('ausente de novo hoje mostra a pill Ausente de hoje no lugar da de antes', () => {
+      const marcacao = html(cliente, { ...cinza, ausenteHoje: true })
+      expect(marcacao).toMatch(/text-warning[^>]*>Ausente</)
+      expect(marcacao).not.toContain('Ausente em')
+      expect(marcacao).toMatch(desde('text-slate-600'))
+    })
+
+    it('visitado hoje mostra Visitado, sem "Ausente em", e "pendente desde" continua neutra', () => {
+      const marcacao = html(cliente, visitadoHoje)
+      expect(marcacao).toMatch(/text-success[^>]*>Visitado</)
+      expect(marcacao).not.toContain('Ausente em')
+      expect(marcacao).toMatch(desde('text-slate-600'))
+      expect(marcacao).not.toContain('text-danger')
+    })
+
+    it('oferece Visitado e Ausente, como qualquer pendente', () => {
+      const marcacao = html(cliente, cinza)
+      expect(marcacao).toContain('>Visitado<')
+      expect(marcacao).toContain('>Ausente<')
+      expect(marcacao).not.toContain('>Desmarcar<')
+    })
+
+    it('atrasado sem ausência de dia anterior continua em perigo, também se marcado Ausente hoje', () => {
+      for (const estado of [atrasado, { ...atrasado, ausenteHoje: true }]) {
+        expect(html(cliente, estado)).toMatch(desde('text-danger'))
+        expect(html(cliente, estado)).not.toContain('Ausente em')
+      }
+    })
+
+    it('o card fica cinza, com endereço e referência mais escuros; o vermelho e o visitado ficam brancos', () => {
+      const li = (estado: EstadoNaRota) => /<li[^>]*>/.exec(html(cliente, estado))?.[0]
+      for (const estado of [cinza, { ...cinza, ausenteHoje: true }]) {
+        expect(li(estado)).toContain('bg-slate-200')
+        expect(li(estado)).toContain('border-slate-300')
+        expect(li(estado)).not.toContain('bg-white')
+      }
+      for (const estado of [atrasado, { ...atrasado, ausenteHoje: true }, visitadoHoje, pendente]) {
+        expect(li(estado)).toContain('bg-white')
+        expect(li(estado)).toContain('border-slate-200')
+        expect(li(estado)).not.toContain('bg-slate-200')
+      }
+      const comReferencia = { ...cliente, referencia: 'Perto da padaria' }
+      expect(html(comReferencia, cinza)).toMatch(/text-slate-600">Rua A, 10<\/div><div class="[^"]*text-slate-600">Ref\.: Perto da padaria</)
+      expect(html(comReferencia, cinza)).toMatch(/<div class="[^"]*border-t [^"]*border-slate-300"/)
+      expect(html(cliente, cinza)).not.toContain('opacity-60')
+      expect(html(cliente, visitadoHoje)).toContain('opacity-60')
+    })
   })
 
   it('fora da rota de hoje não há marcas, só alça e carnê', () => {

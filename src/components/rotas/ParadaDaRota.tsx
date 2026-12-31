@@ -79,13 +79,19 @@ function CorpoDaParada({
   const ausenteHoje = estado?.ausenteHoje === true
   // `=== null`, nunca `== null`: no calendário `estado` é undefined e não diz nada da cobrança.
   const deCobranca = cobrancaMarcada === true || estado?.diaAgendado === null
+  const ausenteEm = estado?.ausenteEm ?? null
+  // O visitado hoje volta ao branco esmaecido, como qualquer visitado.
+  const cinza = pendente && ausenteEm !== null
+  const corDaBorda = cinza ? 'border-slate-300' : 'border-slate-200'
+  // Em `bg-slate-200`, `text-slate-500` não tem contraste suficiente.
+  const corDoDetalhe = cinza ? 'text-slate-600' : 'text-slate-500'
 
   return (
     <li
       ref={liProps?.ref}
       style={liProps?.style}
-      className={`relative rounded-xl border bg-white ${
-        liProps?.arrastando ? 'z-10 border-brand-600 shadow-lg ring-1 ring-brand-600' : 'border-slate-200'
+      className={`relative rounded-xl border ${cinza ? 'bg-slate-200' : 'bg-white'} ${
+        liProps?.arrastando ? 'z-10 border-brand-600 shadow-lg ring-1 ring-brand-600' : corDaBorda
       }`}
     >
       <div className="flex items-start gap-1 p-2">
@@ -96,28 +102,32 @@ function CorpoDaParada({
           <div className="truncate text-sm font-semibold text-slate-900">
             <span className="text-brand-700">#{cliente.numero}</span> · {cliente.nome}
           </div>
-          <div className="mt-0.5 truncate text-xs text-slate-500">
+          <div className={`mt-0.5 truncate text-xs ${corDoDetalhe}`}>
             {enderecoDoCliente(cliente) || 'Sem endereço'}
           </div>
           {cliente.referencia ? (
-            <div className="mt-0.5 truncate text-xs text-slate-500">Ref.: {cliente.referencia}</div>
+            <div className={`mt-0.5 truncate text-xs ${corDoDetalhe}`}>Ref.: {cliente.referencia}</div>
           ) : null}
           <div className="mt-1.5 flex flex-wrap gap-1.5 empty:hidden">
             {estado?.atrasado && estado.agendadoPara ? (
-              <StatusPill tom="perigo">
+              <StatusPill tom={ausenteEm === null ? 'perigo' : 'neutro'}>
                 {deCobranca ? 'Cobrança' : 'Visita'} pendente desde {dataBonita(estado.agendadoPara)}
               </StatusPill>
             ) : deCobranca ? (
               <StatusPill tom="neutro">Cobrança marcada</StatusPill>
             ) : null}
-            {ausenteHoje ? <StatusPill tom="alerta">Ausente</StatusPill> : null}
+            {ausenteHoje ? (
+              <StatusPill tom="alerta">Ausente</StatusPill>
+            ) : cinza ? (
+              <StatusPill tom="neutro">Ausente em {dataBonita(ausenteEm)}</StatusPill>
+            ) : null}
             {visitado ? <StatusPill tom="sucesso">Visitado</StatusPill> : null}
             {cliente.pendente ? <StatusPill tom="marca">Pendente</StatusPill> : null}
           </div>
         </div>
       </div>
 
-      <div className="flex flex-wrap gap-2 border-t border-slate-100 px-3 py-2">
+      <div className={`flex flex-wrap gap-2 border-t px-3 py-2 ${cinza ? 'border-slate-300' : 'border-slate-100'}`}>
         {aoMarcar && pendente ? (
           <button
             type="button"
