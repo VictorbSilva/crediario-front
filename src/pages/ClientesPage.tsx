@@ -28,6 +28,13 @@ const CONTADORES_NAO_CARREGADOS: DadosDosContadores = {
   vendas: [], pagamentos: [], confianca: 'desconhecida', erro: null,
 }
 
+const MENSAGENS_DE_LISTA_VAZIA = {
+  todos: undefined,
+  'com-vendas': 'Nenhum cliente com vendas.',
+  'em-atraso': 'Nenhum cliente em atraso.',
+  'sem-visita': 'Todos os clientes com vendas têm dia de visita.',
+} as const
+
 function LeituraDosContadores({ aoReceber }: { aoReceber: (dados: DadosDosContadores) => void }) {
   const dados = useCarneDaEmpresa(COLECOES_DOS_CONTADORES)
   useEffect(() => {
@@ -70,29 +77,34 @@ export function ClientesPage() {
   const navigate = useNavigate()
 
   const [busca, setBusca] = useState('')
-  const [filtro, setFiltro] = useState<'todos' | 'com-vendas' | 'em-atraso'>('todos')
+  const [filtro, setFiltro] = useState<keyof typeof MENSAGENS_DE_LISTA_VAZIA>('todos')
   const [selecionadoId, setSelecionadoId] = useState<string | null>(null)
   const [mostrarArquivados, setMostrarArquivados] = useState(false)
   const [cadastrando, setCadastrando] = useState(false)
   const [exportando, setExportando] = useState(false)
 
   const hoje = dataLocalISO(new Date())
-  const { contagem, atrasados } = useMemo(() => {
+  const { contagem, atrasados, semVisita } = useMemo(() => {
     const documentos = documentosParaFinanceiro(vendas, pagamentos)
     const situacao = situacaoFinanceira(documentos.vendas, documentos.pagamentos, hoje)
+    const contagem = contagemDeClientes(situacao, documentos.vendas, clientes, hoje)
     return {
-      contagem: contagemDeClientes(situacao, documentos.vendas, clientes, hoje),
+      contagem,
       atrasados: listaDeAtrasados(situacao, ativos),
+      semVisita: ativos.filter(
+        (cliente) => contagem.comVendas.has(cliente.id) && (cliente.diasDeVisita ?? []).length === 0,
+      ),
     }
   }, [vendas, pagamentos, clientes, ativos, hoje])
 
   const visiveis = useMemo(() => {
     if (filtro === 'todos') return mostrarArquivados ? clientes : ativos
     if (filtro === 'com-vendas') return ativos.filter((cliente) => contagem.comVendas.has(cliente.id))
+    if (filtro === 'sem-visita') return semVisita
     return atrasados.flatMap(({ cliente }) =>
       cliente !== null && contagem.emAtraso.has(cliente.id) ? [cliente] : [],
     )
-  }, [filtro, mostrarArquivados, clientes, ativos, contagem, atrasados])
+  }, [filtro, mostrarArquivados, clientes, ativos, contagem, atrasados, semVisita])
 
   const encontrados = useMemo(() => {
     const termo = normalizar(busca)
@@ -101,6 +113,10 @@ export function ClientesPage() {
     const digitos = somenteDigitos(busca)
     return visiveis.filter((cliente) => combina(cliente, termo, digitos))
   }, [visiveis, busca])
+
+  // Com clientes no filtro e busca sem resultado, "todos têm dia de visita" seria falso.
+  const mensagemVazia =
+    filtro === 'sem-visita' && semVisita.length > 0 ? undefined : MENSAGENS_DE_LISTA_VAZIA[filtro]
 
   // No desktop o clique alimenta o painel ao lado; no celular ele navega para a
   // página, que é a única forma do carnê caber. Sem o painel montado no celular,
@@ -173,11 +189,12 @@ export function ClientesPage() {
         </div>
       ) : null}
 
-      <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+      <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-3">
         {([
           { id: 'todos', rotulo: 'Clientes', valor: contagem.total },
           { id: 'com-vendas', rotulo: 'Com vendas', valor: contagem.comVendas.size },
           { id: 'em-atraso', rotulo: 'Em atraso', valor: contagem.emAtraso.size },
+          { id: 'sem-visita', rotulo: 'Com vendas, sem visita', valor: semVisita.length },
         ] as const).map(({ id, rotulo, valor }) => (
           <button
             key={id}
@@ -224,6 +241,12 @@ export function ClientesPage() {
             />
           </div>
 
+          {filtro === 'sem-visita' ? (
+            <p className="mb-3 text-[13px] text-slate-500">
+              Clientes com vendas que não têm dia de visita escolhido.
+            </p>
+          ) : null}
+
           {filtro === 'todos' && arquivados.length > 0 ? (
             <label className="mb-3 flex w-fit cursor-pointer items-center gap-2 text-sm text-slate-600">
               <input
@@ -240,7 +263,7 @@ export function ClientesPage() {
             encontrados={encontrados}
             cadastrados={clientes.length}
             carregando={carregando || (filtro !== 'todos' && confianca === 'desconhecida')}
-            mensagemVazia={filtro === 'em-atraso' ? 'Nenhum cliente em atraso.' : filtro === 'com-vendas' ? 'Nenhum cliente com vendas.' : undefined}
+            mensagemVazia={mensagemVazia}
             selecionadoId={selecionado?.id}
             aoSelecionar={aoSelecionar}
           />

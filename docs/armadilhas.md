@@ -941,7 +941,22 @@ resultado) monta o painel com o resumo de vendas; no celular, o clique abre a p�
 cliente. O diálogo de exportação só monta quando aberto, e é ali que entram os listeners
 do backup completo.
 
-Os KPIs da lista são **"Clientes", "Alterações pendentes" e, quando há algum, "Arquivados"**.
+Os KPIs da lista são **"Clientes", "Com vendas", "Em atraso", "Com vendas, sem visita",
+"Alterações pendentes" e, quando há algum, "Arquivados"**. Os quatro primeiros são botões que
+filtram a lista: "Clientes" é o filtro inicial, e os outros três são os cards financeiros. Os
+dois últimos só informam. Os cards financeiros dependem de `sales` e `payments`, que só são
+ouvidas depois do primeiro toque em um deles, para não gastar leituras do plano Spark ao abrir
+a página. Enquanto a confiança é desconhecida eles mostram "—", e ficam desabilitados durante a
+carga.
+
+**"Com vendas, sem visita"** (pedido do dono em 15/12/2026) são os clientes de
+`contagem.comVendas` — ativos com saldo em aberto ou venda nos últimos 4 meses — com
+`diasDeVisita` ausente ou vazio. O formulário remove o campo em vez de gravar `[]`, mas a
+lista vazia também conta como sem dias. **`proximaCobranca` não entra na conta** (decisão do
+Victor em 22/12/2026): quem só tem a próxima cobrança marcada continua no filtro. A mensagem
+"Todos os clientes com vendas têm dia de visita." só vale quando o filtro está vazio **antes**
+da busca; com clientes no filtro e busca sem resultado, ela seria falsa, e a lista fala da busca.
+
 `situacao` e `emAbertoCentavos` não são campos de `Cliente`: o carnê calcula saldos, e o
 Financeiro calcula os totais da empresa. A lista não inventa um saldo zero nem uma situação
 financeira para preencher um indicador.

@@ -245,11 +245,12 @@ describe('ClientesPage — contadores e filtros', () => {
     expect(simulado.useCarneDaEmpresa).not.toHaveBeenCalled()
     expect(screen.getByRole('button', { name: 'Com vendas —' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Em atraso —' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Com vendas, sem visita —' })).toBeTruthy()
     buscar('joao')
     expect(simulado.useCarneDaEmpresa).not.toHaveBeenCalled()
   })
 
-  it.each(['Com vendas', 'Em atraso'])('ouve só sales e payments ao solicitar %s, com referência estável', (rotulo) => {
+  it.each(['Com vendas', 'Em atraso', 'Com vendas, sem visita'])('ouve só sales e payments ao solicitar %s, com referência estável', (rotulo) => {
     montar()
     expect(simulado.useCarneDaEmpresa).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: `${rotulo} —` }))
@@ -318,7 +319,7 @@ describe('ClientesPage — contadores e filtros', () => {
     montar()
     fireEvent.click(screen.getByRole('button', { name: 'Com vendas —' }))
     expect(simulado.useCarneDaEmpresa).toHaveBeenCalledWith(['sales', 'payments'])
-    for (const rotulo of ['Com vendas —', 'Em atraso —']) {
+    for (const rotulo of ['Com vendas —', 'Em atraso —', 'Com vendas, sem visita —']) {
       const botao = screen.getByRole('button', { name: rotulo }) as HTMLButtonElement
       expect(botao.disabled).toBe(true)
       fireEvent.click(botao)
@@ -338,6 +339,72 @@ describe('ClientesPage — contadores e filtros', () => {
     expect(screen.getByText('Não foi possível carregar o carnê da empresa.')).toBeTruthy()
   })
 
+  it('"Com vendas, sem visita" vem logo depois de "Em atraso"', () => {
+    montar()
+    const atrasados = screen.getByRole('button', { name: 'Em atraso —' })
+    expect(atrasados.nextElementSibling).toBe(screen.getByRole('button', { name: 'Com vendas, sem visita —' }))
+  })
+
+  it('sem visita conta e lista só quem tem vendas e nenhum dia: fora quem não tem venda e o arquivado', () => {
+    simulado.clientes = estado([JOAO, { ...MARIA, diasDeVisita: [5] }, ZECA, ARQUIVADA])
+    montar()
+    fireEvent.click(screen.getByRole('button', { name: 'Com vendas, sem visita —' }))
+    expect(screen.getByRole('button', { name: 'Com vendas, sem visita 1' })).toBeTruthy()
+    expect(listados()).toEqual([137])
+    expect(screen.queryByLabelText('Mostrar arquivados')).toBeNull()
+  })
+
+  it.each([
+    ['a lista de dias vazia', { diasDeVisita: [] }],
+    ['só a próxima cobrança', { proximaCobranca: '2026-11-10' }],
+  ])('sem visita inclui quem tem %s', (_caso, extras) => {
+    simulado.clientes = estado([{ ...JOAO, ...extras }, { ...MARIA, diasDeVisita: [5] }, ZECA])
+    montar()
+    fireEvent.click(screen.getByRole('button', { name: 'Com vendas, sem visita —' }))
+    expect(screen.getByRole('button', { name: 'Com vendas, sem visita 1' })).toBeTruthy()
+    expect(listados()).toEqual([137])
+  })
+
+  it('sem visita segue a ordem por número, não a de atraso, e aceita a busca sem mudar a contagem', () => {
+    simulado.carneDaEmpresa.pagamentos = []
+    simulado.carneDaEmpresa.vendas = [
+      venda('joao', 'joao', '2026-08-10'),
+      venda('maria', 'maria', '2026-07-10'),
+    ]
+    montar()
+    fireEvent.click(screen.getByRole('button', { name: 'Em atraso —' }))
+    expect(listados()).toEqual([1370, 137])
+    fireEvent.click(screen.getByRole('button', { name: 'Com vendas, sem visita 2' }))
+    expect(listados()).toEqual([137, 1370])
+    buscar('maria')
+    expect(listados()).toEqual([1370])
+    expect(screen.getByRole('button', { name: 'Com vendas, sem visita 2' })).toBeTruthy()
+  })
+
+  it('sem visita leva o anel e o aria-pressed só para o card tocado', () => {
+    montar()
+    fireEvent.click(screen.getByRole('button', { name: 'Com vendas, sem visita —' }))
+    const marcados = screen.getAllByRole('button').filter((botao) => botao.getAttribute('aria-pressed') === 'true')
+    expect(marcados).toEqual([screen.getByRole('button', { name: 'Com vendas, sem visita 2' })])
+    expect(marcados[0].classList.contains('ring-2')).toBe(true)
+    expect(marcados[0].classList.contains('ring-brand-600')).toBe(true)
+    for (const nome of ['Clientes 3', 'Com vendas 2', 'Em atraso 1']) {
+      expect(screen.getByRole('button', { name: nome }).classList.contains('ring-2')).toBe(false)
+    }
+  })
+
+  it('a explicação do critério aparece só com o filtro sem visita ativo', () => {
+    const explicacao = 'Clientes com vendas que não têm dia de visita escolhido.'
+    montar()
+    expect(screen.queryByText(explicacao)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Com vendas, sem visita —' }))
+    expect(screen.getByText(explicacao)).toBeTruthy()
+    for (const nome of ['Com vendas 2', 'Em atraso 1', 'Clientes 3']) {
+      fireEvent.click(screen.getByRole('button', { name: nome }))
+      expect(screen.queryByText(explicacao)).toBeNull()
+    }
+  })
+
   it('lista vazia explica o filtro aplicado', () => {
     simulado.carneDaEmpresa.vendas = []
     montar()
@@ -345,6 +412,26 @@ describe('ClientesPage — contadores e filtros', () => {
     expect(screen.getByText('Nenhum cliente em atraso.')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Com vendas 0' }))
     expect(screen.getByText('Nenhum cliente com vendas.')).toBeTruthy()
+  })
+
+  it('sem visita vazio diz que todos têm dia de visita, com ou sem busca', () => {
+    const todosTemDia = 'Todos os clientes com vendas têm dia de visita.'
+    simulado.clientes = estado([{ ...JOAO, diasDeVisita: [5] }, { ...MARIA, diasDeVisita: [10] }, ZECA])
+    montar()
+    fireEvent.click(screen.getByRole('button', { name: 'Com vendas, sem visita —' }))
+    expect(screen.getByRole('button', { name: 'Com vendas, sem visita 0' })).toBeTruthy()
+    expect(screen.getByText(todosTemDia)).toBeTruthy()
+    buscar('joao')
+    expect(screen.getByText(todosTemDia)).toBeTruthy()
+  })
+
+  it('sem visita com clientes, mas busca sem resultado, fala da busca', () => {
+    montar()
+    fireEvent.click(screen.getByRole('button', { name: 'Com vendas, sem visita —' }))
+    buscar('zeca')
+    expect(listados()).toEqual([])
+    expect(screen.getByText('Nenhum cliente encontrado para esta busca.')).toBeTruthy()
+    expect(screen.queryByText('Todos os clientes com vendas têm dia de visita.')).toBeNull()
   })
 })
 
